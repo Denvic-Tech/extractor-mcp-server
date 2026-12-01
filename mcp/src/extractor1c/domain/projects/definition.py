@@ -147,8 +147,8 @@ class ProjectDefinition(ObjectRequest, ProjectName, ProjectConnection):
     guidColumnNames: dict[str, str] = Field(default_factory=dict)
     # Ключ — точное имя поля сопоставления; меняется только SQL-имя приёмника.
     columnNames: dict[str, str] = Field(default_factory=dict)
-    includeGuids: StrictBool = True
-    includeMetadataTypes: StrictBool = True
+    includeGuids: StrictBool | None = None
+    includeMetadataTypes: StrictBool | None = None
     maxItemsPerBatch: StrictInt = Field(default=0, ge=0, le=1000000)
     selectedFields: list[str] = Field(default_factory=list, max_length=500)
     rowSettings: RowSettings | None = None
@@ -218,7 +218,7 @@ class ProjectDefinition(ObjectRequest, ProjectName, ProjectConnection):
         payload = handler(self)
         if self.queryText is not None and not self.object:
             payload.pop("object", None)
-        for key in ("queryText", "queryParameterNames", "queryParameters"):
+        for key in ("queryText", "queryParameterNames", "queryParameters", "includeGuids", "includeMetadataTypes"):
             if getattr(self, key) is None:
                 payload.pop(key, None)
         # Старые EPA используют закрытую схему: новый пустой ключ им не отправляем.

@@ -5,7 +5,7 @@
 """
 from typing import Any
 
-from ..domain.epa.errors import ProjectsApiError
+from ..domain.epa.errors import ProjectsApiError, upstream_failure
 from ..domain.epa.relay import operation_result
 from ..domain.epa.routes import ACTION_ROUTES
 from ..domain.execution.masking import mask_receiver_sample
@@ -18,9 +18,15 @@ _RELAY_FIELDS = ("operation_id", "task_id", "method", "status", "result_ready", 
                  "result", "diagnostic", "last_connector_contact", "completed_at", "expires_at")
 
 
-def relay_details(state: dict[str, Any]) -> dict[str, Any]:
-    """Expose operation diagnostics to its owner without copying the input payload."""
-    return {key: state[key] for key in _RELAY_FIELDS if key in state}
+def relay_details(state: dict[str, Any], route: str) -> dict[str, Any]:
+    """Expose the same safe 1C diagnostics when the caller resumes an operation."""
+    details = {key: state[key] for key in _RELAY_FIELDS if key in state}
+    status = state.get("http_status")
+    if state.get("result_ready") is True and type(status) is int and status != 200:
+        error = upstream_failure(route, status, state.get("result"), "1C operation failed")
+        details["result"] = (error.rejection() if error.rejected_before_write else
+                             {"error": str(error), **error.diagnostic_fields(route), **(error.error_details or {})})
+    return details
 
 
 def operation_status(ctx: AppContext, operation_id: str) -> dict[str, Any]:
@@ -55,7 +61,7 @@ def _relay_only_status(ctx: AppContext, operation_id: str) -> dict[str, Any]:
     state = _matching_relay_state(ctx, operation_id, route)
     mask_sample = route == "projects/receiver/inspect" and ctx.mask_personal_data
     if state.get("status") in {"failed", "cancelled", "recovery_required", "uncertain"}:
-        details = relay_details(state)
+        details = relay_details(state, route)
         if mask_sample:
             details.pop("diagnostic", None)
             if state.get("http_status") == 200:
@@ -80,7 +86,7 @@ def _reconcile_with_relay(ctx: AppContext, operation_id: str, local: dict[str, A
         raise ProjectsApiError(502, "DCC operation method mismatch")
     store.validate_relay_task(operation_id, route, state["task_id"])
     if state.get("status") in {"cancelled", "recovery_required", "uncertain"}:
-        return {**local, "dcc": relay_details(state)}
+        return {**local, "dcc": relay_details(state, route)}
     try:
         ready, result = operation_result(state, route)
     except ProjectsApiError as exc:
@@ -88,11 +94,11 @@ def _reconcile_with_relay(ctx: AppContext, operation_id: str, local: dict[str, A
             if state.get("status") == "failed":
                 # Keep the durable uncertainty block: an application error
                 # alone does not prove that a side effect never occurred.
-                return {**local, "dcc": relay_details(state)}
+                return {**local, "dcc": relay_details(state, route)}
             raise
         store.reconcile(operation_id, exc.rejection(), rejected=True)
     else:
         if ready:
             require_definite_outcome(ctx, local["action"], plan.payload, operation_id, result)
             store.reconcile(operation_id, result)
-    return {**store.operation_status(operation_id), "dcc": relay_details(state)}
+    return {**store.operation_status(operation_id), "dcc": relay_details(state, route)}

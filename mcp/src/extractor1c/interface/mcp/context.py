@@ -73,6 +73,9 @@ class RuntimeContext:
     def relay_operation(self, operation_id: str) -> dict[str, Any]:
         return runtime.relay_operation(operation_id)
 
+    def read_connector_settings(self) -> dict[str, Any]:
+        return runtime.read_connector_settings()
+
 
 CONTEXT: AppContext = RuntimeContext()
 

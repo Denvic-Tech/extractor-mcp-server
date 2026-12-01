@@ -1,7 +1,7 @@
 {
   "product": "Extractor 1C MCP",
-  "version": "3.3.12",
-  "sourceCommit": "36d8047a9ec38cab54430cd46f69915746bb8aca",
+  "version": "3.3.14",
+  "sourceCommit": "356fe9bf962d9fcbe8a6a1f778987d5c2f660a9a",
   "repository": "https://github.com/Denvic-Tech/extractor-mcp-server",
   "managedFiles": [
     ".dockerignore",
@@ -85,6 +85,7 @@
     "mcp/src/extractor1c/application/connections.py",
     "mcp/src/extractor1c/application/errors.py",
     "mcp/src/extractor1c/application/execution.py",
+    "mcp/src/extractor1c/application/extractor_settings.py",
     "mcp/src/extractor1c/application/metadata.py",
     "mcp/src/extractor1c/application/operation_status.py",
     "mcp/src/extractor1c/application/ports.py",
@@ -172,6 +173,7 @@
     "mcp/tests/test_dcc_metadata.py",
     "mcp/tests/test_decisions.py",
     "mcp/tests/test_extended_segmentation.py",
+    "mcp/tests/test_extractor_settings.py",
     "mcp/tests/test_installer.py",
     "mcp/tests/test_ledger_examples.py",
     "mcp/tests/test_mcp_auth.py",

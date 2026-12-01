@@ -50,7 +50,9 @@ from .interface.mcp.tools.projects import (  # noqa: F401
 from .interface.mcp.tools.schedules import (  # noqa: F401
     get_project_schedule, preview_project_schedule, set_project_schedule,
 )
-from .interface.mcp.tools.service import get_skill, health, list_bases, list_skills, readiness  # noqa: F401
+from .interface.mcp.tools.service import (  # noqa: F401
+    get_extractor_settings, get_skill, health, list_bases, list_skills, readiness,
+)
 
 if __name__ == "__main__":
     main()

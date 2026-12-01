@@ -2,7 +2,7 @@
 
 
 ROUTES = frozenset({"metadata/list", "metadata/describe", "connections/list", "projects/list",
-                    "service/readiness", "accounts/subconto/describe",
+                    "service/readiness", "settings/get", "accounts/subconto/describe",
                     "projects/preview", "projects/create", "projects/update", "projects/verify",
                     "projects/schedule/get", "projects/schedule/preview", "projects/schedule/set",
                     "projects/export/preview", "projects/export/start", "projects/export/status",

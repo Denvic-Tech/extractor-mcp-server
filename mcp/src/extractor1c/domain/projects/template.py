@@ -17,8 +17,8 @@ class TemplateDefinition(ProjectName, ProjectConnection):
     periodicity: Literal["", "Час", "День", "Неделя", "Месяц", "Квартал", "Полугодие", "Период",
                          "Запись", "Регистратор", "Секунда", "Минута", "Декада", "Авто"] | None = None
     selectedFields: list[str] = Field(default_factory=list, max_length=500)
-    includeGuids: StrictBool = True
-    includeMetadataTypes: StrictBool = True
+    includeGuids: StrictBool | None = None
+    includeMetadataTypes: StrictBool | None = None
     guidColumnNames: dict[str, str] = Field(default_factory=dict)
     maxItemsPerBatch: StrictInt = Field(default=0, ge=0, le=1000000)
 

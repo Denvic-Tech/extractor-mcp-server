@@ -8,7 +8,7 @@
         "idempotentHint": true,
         "readOnlyHint": true
       },
-      "description": "Find outgoing references and dotted snowflake paths for any 1C entity.\n\nExpand selected paths and nonperiodic information registers. Skip periodic\nregisters. Discover document tabular sections with the updated 1C API.\nReturn exact polymorphic branches, join hints, cycles and explicit limits.\n",
+      "description": "Find outgoing references and dotted snowflake paths for any 1C entity.\n\nExpand selected paths and nonperiodic information registers. Skip periodic\nregisters. Discover document tabular sections with the updated 1C API.\nReturn exact polymorphic branches, join hints, cycles and explicit limits.",
       "forbidsUnknown": false,
       "parameters": [
         "account_scope",
@@ -100,6 +100,19 @@
         "object"
       ]
     },
+    "get_extractor_settings": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Read Extractor settings live via HTTP or from the last DCC connector snapshot.",
+      "forbidsUnknown": false,
+      "parameters": [
+        "base_id"
+      ],
+      "required": []
+    },
     "get_metadata_snapshot": {
       "annotations": {
         "destructiveHint": false,
@@ -136,7 +149,7 @@
         "idempotentHint": true,
         "readOnlyHint": true
       },
-      "description": "Read task status; optionally include bounded, approximate native history.\n\nDiagnostics require task_id and the query_diagnostics EPA capability.\nHistory is not an exact task trace or typed parameter replay. Ordinary\nstatus remains compatible with older EPA and never consumes messages.\n",
+      "description": "Read task status; optionally include bounded, approximate native history.\n\nDiagnostics require task_id and the query_diagnostics EPA capability.\nHistory is not an exact task trace or typed parameter replay. Ordinary\nstatus remains compatible with older EPA and never consumes messages.",
       "forbidsUnknown": true,
       "parameters": [
         "base_id",
@@ -247,7 +260,7 @@
         "idempotentHint": true,
         "readOnlyHint": true
       },
-      "description": "Read saved-row receiver schema/count/explicit bounded samples through EPA.\n\nRequires published 1C methods 3.3.0+. This never starts export, changes a\nproject or runs Python SQL; receiver observation is not source equality.\n",
+      "description": "Read saved-row receiver schema/count/explicit bounded samples through EPA.\n\nRequires published 1C methods 3.3.0+. This never starts export, changes a\nproject or runs Python SQL; receiver observation is not source equality.",
       "forbidsUnknown": true,
       "parameters": [
         "base_id",

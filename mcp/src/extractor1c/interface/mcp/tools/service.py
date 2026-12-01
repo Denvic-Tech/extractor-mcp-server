@@ -4,6 +4,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 import extractor1c
 
 from ....application import readiness as readiness_scenario
+from ....application.extractor_settings import read_settings
 from ....infrastructure.skill_catalog import get_skill_data, list_skills_data
 from .. import runtime
 from ..context import CONTEXT
@@ -42,6 +43,13 @@ def readiness() -> dict:
         CONTEXT, mcp_version=extractor1c.__version__,
         expected_methods_version=extractor1c.EPA_CONTRACT_VERSION, message=AI_SKILL_REQUIREMENTS,
     )
+
+
+@threaded_tool(annotations=READ)
+@base_tool
+def get_extractor_settings() -> dict:
+    """Read Extractor settings live via HTTP or from the last DCC connector snapshot."""
+    return read_settings(CONTEXT)
 
 
 @threaded_tool(annotations=READ)

@@ -7,16 +7,16 @@
 from contextvars import ContextVar
 from functools import lru_cache
 from hashlib import sha256
-import json
 from pathlib import Path
 from typing import Any
 
 import requests
 
 from ...application.errors import ApplicationError, GatewayError, LicenseRejected
-from ...domain.epa.errors import DccOperationPending, ProjectsApiError
+from ...domain.epa.errors import DccOperationPending, ProjectsApiError, failure_advice
 from ...infrastructure import settings as config
 from ...infrastructure.dcc_metadata import DccMetadataClient, MetadataResource
+from ...infrastructure.dcc import DccClient
 from ...infrastructure.expiring_keys import ExpiringKeys
 from ...infrastructure.onec_http import ProjectsApiClient
 from ...infrastructure.operation_store import OperationStore
@@ -115,16 +115,23 @@ def call_api(route: str, body: dict) -> Any:
     except ProjectsApiError as exc:
         if exc.rejected_before_write:
             raise LicenseRejected(exc.rejection()) from None
-        details = f"1C API HTTP {exc.status}; {exc}"
-        if exc.code:
-            details += f"; code={exc.code}"
-        if exc.error_id:
-            details += f"; errorId={exc.error_id}"
-        if exc.error_details:
-            details += "; " + json.dumps(exc.error_details, ensure_ascii=False)
+        details = f"1C API HTTP {exc.status}; {exc.describe(route)}"
         raise GatewayError(details, status=exc.status, code=exc.code, error_id=exc.error_id) from None
     except requests.RequestException as exc:
-        raise GatewayError(f"1C connection failed ({type(exc).__name__}).") from None
+        advice = failure_advice(route, 502)
+        raise GatewayError(f"1C connection failed ({type(exc).__name__}). {advice}", status=502) from None
+
+
+def read_connector_settings() -> dict[str, Any]:
+    """Read saved connector settings on the selected DCC route only."""
+    target = _target.get()
+    if target is None or target.settings.transport != "dcc":
+        raise ApplicationError("Connector settings require DCC transport")
+    try:
+        with DccClient(target.settings) as api:
+            return api.read_connector_settings(target.base_id)
+    except (ValueError, ProjectsApiError, requests.RequestException):
+        raise ApplicationError("Cannot read DCC connector settings; check access and synchronize Extractor with DCC") from None
 
 
 def relay_operation(operation_id: str) -> dict[str, Any]:

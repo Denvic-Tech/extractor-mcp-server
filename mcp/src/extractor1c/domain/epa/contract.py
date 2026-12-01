@@ -75,7 +75,8 @@ DirectProjectChange = (DirectProjectUpdate | DirectProjectRowsAppend | DirectPro
 
 
 SCHEMAS = {"metadata/list": EmptyRequest, "metadata/describe": DescribeObjectRequest,
-           "service/readiness": EmptyRequest, "accounts/subconto/describe": AccountAnalyticsRequest,
+           "service/readiness": EmptyRequest, "settings/get": EmptyRequest,
+           "accounts/subconto/describe": AccountAnalyticsRequest,
            "connections/list": EmptyRequest, "projects/list": EmptyRequest,
            "projects/preview": ProjectPreview,
            "projects/create": ProjectDefinition | GroupProjectDefinition | DirectProjectDefinition | DirectGroupProjectDefinition,

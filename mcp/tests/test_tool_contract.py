@@ -8,6 +8,7 @@
 import asyncio
 from hashlib import sha256
 import json
+from inspect import cleandoc
 import os
 from pathlib import Path
 
@@ -17,13 +18,14 @@ SNAPSHOT = Path(__file__).parent / "fixtures" / "tool_contract.json"
 
 
 def current_contract() -> dict:
+    # MCP SDK versions differ in docstring indentation; preserve text and relative formatting.
     tools = asyncio.run(server.mcp.list_tools())
     return {
         "serverName": server.mcp.name,
         "instructionsSha256": sha256(server.mcp.instructions.encode("utf-8")).hexdigest(),
         "tools": {
             tool.name: {
-                "description": tool.description,
+                "description": cleandoc(tool.description or ""),
                 "annotations": tool.annotations.model_dump(exclude_none=True),
                 "parameters": sorted(tool.inputSchema.get("properties", {})),
                 "required": sorted(tool.inputSchema.get("required", [])),

@@ -32,7 +32,7 @@ def endpoint_for(route):
         except ProjectsApiError as exc:
             if exc.rejected_before_write:
                 raise HTTPException(exc.status, exc.rejection()) from None
-            raise HTTPException(exc.status, str(exc)) from exc
+            raise HTTPException(exc.status, exc.describe(route)) from None
     return endpoint
 
 

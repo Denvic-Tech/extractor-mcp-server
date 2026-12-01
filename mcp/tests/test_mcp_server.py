@@ -132,7 +132,7 @@ def test_mcp_protocol_and_backend_dispatch():
             "clientInfo": {"name": "test", "version": "1"},
         })
         assert initialized["serverInfo"]["name"] == "extractor1c"
-        assert initialized["serverInfo"]["version"] == "3.3.12"
+        assert initialized["serverInfo"]["version"] == "3.3.14"
         assert "preview_project" in initialized["instructions"]
         assert "list_skills" in initialized["instructions"]
         assert "get_skill" in initialized["instructions"]
@@ -152,7 +152,8 @@ def test_mcp_protocol_and_backend_dispatch():
         assert ready["message"] in initialized["instructions"]
         listed = rpc(http, "tools/list", {})
         tools = {tool["name"]: tool for tool in listed["tools"]}
-        assert len(tools) == 35
+        assert len(tools) == 36
+        assert tools["get_extractor_settings"]["annotations"]["readOnlyHint"] is True
         repair_schema = tools["preview_project"]["inputSchema"]["$defs"]["ProjectReceiverRepair"]
         assert repair_schema["additionalProperties"] is False
         assert set(repair_schema["properties"]) == {

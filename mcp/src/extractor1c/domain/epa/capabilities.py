@@ -10,6 +10,7 @@ from ..identifiers import is_version
 
 # Текст отказа для каждой возможности, без которой сценарий не начинается.
 CAPABILITY_REQUIRED = {
+    "extractor_settings": "Extractor settings require the extractor_settings EPA capability; update EPA",
     "receiver_change": "Receiver changes require the receiver_change EPA capability; update EPA",
     "direct_sql_operations": "Direct SQL operations require the direct_sql_operations EPA capability; update EPA",
     "field_mapping": "Field mapping changes require the field_mapping EPA capability; update EPA",

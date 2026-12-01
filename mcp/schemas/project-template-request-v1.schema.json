@@ -157,14 +157,28 @@
           "uniqueItems": true
         },
         "includeGuids": {
-          "default": true,
-          "title": "Includeguids",
-          "type": "boolean"
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Includeguids"
         },
         "includeMetadataTypes": {
-          "default": true,
-          "title": "Includemetadatatypes",
-          "type": "boolean"
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Includemetadatatypes"
         },
         "guidColumnNames": {
           "additionalProperties": {

@@ -1,7 +1,11 @@
 """Keep offline tests independent of operator credentials and bases.yaml."""
 import os
+from pathlib import Path
 
 import pytest
+
+if Path(__file__).with_name("extractor_source_fixtures.py").is_file():
+    pytest_plugins = ("tests.extractor_source_fixtures",)
 
 
 @pytest.fixture(autouse=True)

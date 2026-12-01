@@ -8,7 +8,7 @@ import zipfile
 import requests
 
 from ..domain.epa.contract import validate_request
-from ..domain.epa.errors import ProjectsApiError, upstream_failure
+from ..domain.epa.errors import upstream_failure
 from .settings import ApiSettings
 
 
@@ -34,6 +34,9 @@ class ProjectsApiClient:
         payload = validate_request(route, body)
         # Reuse the published verify URL without exposing a client-controlled router.
         wire_route = route
+        if route == "settings/get":
+            wire_route = "service/readiness"
+            payload = {"extractorSettings": True}
         if route == "projects/receiver/inspect":
             wire_route = "projects/verify"
             payload = {**payload, "receiverInspection": True}
@@ -49,8 +52,9 @@ class ProjectsApiClient:
             result = self._decode_response(response)
         except (ValueError, UnicodeError, zipfile.BadZipFile) as exc:
             if response.status_code != 200:
-                raise ProjectsApiError(response.status_code, "Projects API request failed; verify state before retry") from None
-            raise ProjectsApiError(502, "Invalid JSON from Projects API; verify state before retry") from exc
+                raise upstream_failure(route, response.status_code, None,
+                                       "Projects API did not return structured diagnostics") from None
+            raise upstream_failure(route, 502, None, "Invalid JSON from Projects API") from exc
         if response.status_code != 200:
             # Never expose arbitrary upstream text or classify a generic 403/503 as safe.
             raise upstream_failure(route, response.status_code, result,

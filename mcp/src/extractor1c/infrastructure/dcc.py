@@ -111,6 +111,20 @@ class DccClient:
         operation_id = str(UUID(operation_id))
         return "/v2/connectors/" + quote(base_id, safe="") + "/mcp/operations/" + operation_id
 
+    def read_connector_settings(self, base_id: str) -> dict:
+        """Read the settings last uploaded by Extractor, without creating a 1C task."""
+        connector_id = str(UUID(base_id))
+        envelope = self._request("GET", "/v2/connectors/" + connector_id, headers=self._headers())
+        connector = envelope.get("data") if isinstance(envelope, dict) else None
+        if not isinstance(connector, dict) or connector.get("id_connector") != connector_id:
+            raise ProjectsApiError(502, "Invalid DCC connector identity")
+        data = connector.get("data")
+        if not isinstance(data, dict) or not isinstance(data.get("settings"), dict):
+            raise ProjectsApiError(502, "DCC connector settings unavailable; synchronize Extractor with DCC")
+        return {"settings": data["settings"],
+                "source": {"type": "dcc_connector", "connectorId": connector_id,
+                           "timestamp": connector.get("timestamp")}}
+
     def get_operation(self, base_id, operation_id):
         envelope = self._request("GET", self._path(base_id, operation_id), headers=self._headers())
         payload = envelope.get("data", envelope) if isinstance(envelope, dict) else None

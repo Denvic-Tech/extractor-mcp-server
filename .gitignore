@@ -60,6 +60,7 @@ Desktop.ini
 /mcp/bases.yaml
 /mcp/bases.local.yaml
 /mcp/bases.*.local.yaml
+/mcp/dcc.local.json
 
 # Local test databases, run results and working journals
 **/.ai-reports/
@@ -74,3 +75,4 @@ Desktop.ini
 /lab/reports/
 /docs/Справочник/demo-stand.md
 /memory.md
+/USER-RULES.md
