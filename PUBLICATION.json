@@ -1,7 +1,7 @@
 {
   "product": "Extractor 1C MCP",
   "version": "3.3.14",
-  "sourceCommit": "356fe9bf962d9fcbe8a6a1f778987d5c2f660a9a",
+  "sourceCommit": "bba547695b1f8966ee034f2af69d80aa264f9696",
   "repository": "https://github.com/Denvic-Tech/extractor-mcp-server",
   "managedFiles": [
     ".dockerignore",
@@ -43,6 +43,7 @@
     "mcp/plugins/extractor1c-cloud/.codex-plugin/plugin.json",
     "mcp/plugins/extractor1c-cloud/.mcp.json",
     "mcp/plugins/extractor1c-cloud/skills/extractor1c/CONFIG.md",
+    "mcp/plugins/extractor1c-cloud/skills/extractor1c/PROJECTS.md",
     "mcp/plugins/extractor1c-cloud/skills/extractor1c/SKILL.md",
     "mcp/plugins/extractor1c-cloud/skills/extractor1c/references/26-query-sources.md",
     "mcp/plugins/extractor1c-cloud/skills/extractor1c/references/accumulation-registers.md",
@@ -65,6 +66,7 @@
     "mcp/scripts/install.py",
     "mcp/skills/.user-skills/.gitkeep",
     "mcp/skills/extractor1c/CONFIG.md",
+    "mcp/skills/extractor1c/PROJECTS.md",
     "mcp/skills/extractor1c/SKILL.md",
     "mcp/skills/extractor1c/references/10-mcp-projects.md",
     "mcp/skills/extractor1c/references/15-accumulation-registers.md",
