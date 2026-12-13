@@ -1,7 +1,7 @@
 {
   "product": "Extractor 1C MCP and CLI",
   "version": "3.3.16",
-  "sourceCommit": "b369d443a2408dfa94cb3ba8cf6ced6d0f12c338",
+  "sourceCommit": "1b3c8ee962c0de2b11982089d1a46b5b073b32e3",
   "repository": "https://github.com/Denvic-Tech/extractor-mcp-server",
   "managedFiles": [
     ".dockerignore",
