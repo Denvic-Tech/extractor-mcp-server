@@ -1,4 +1,8 @@
-"""Инструменты чтения метаданных 1С."""
+"""Поиск источников, чтение полей и обход ссылок.
+
+При работе через DCC страницы поиска и полей относятся к снимку snapshot_id.
+Подсчёт строк описывает доступные данные в 1С и требует живого вызова.
+"""
 from typing import Any
 
 from ....application import metadata
@@ -32,8 +36,10 @@ def search_metadata(query: str = "", kinds: list[str] | None = None,
 
 @threaded_tool(annotations=READ)
 @base_tool
-def describe_object(object: str) -> Any:
-    """Read every field of a 1C metadata object. Prefer describe_object_fields."""
+def describe_object(object: str, count_only: bool = False) -> Any:
+    """Read object fields, or count readable rows of its physical 1C table when count_only is true."""
+    if count_only:
+        return metadata.count_source_rows(CONTEXT, object)
     return CONTEXT.call("metadata/describe", {"object": object})
 
 

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "extractor-build-manager"
-version = "3.3.14"
-description = "Python MCP bridge for the published Extractor 1C HTTP API"
+version = "3.3.16"
+description = "MCP server and standalone CLI for configuring, running and verifying Extractor 1C exports via HTTP or DCC"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -26,6 +26,7 @@ dev = [
 ]
 
 [project.scripts]
+extractor1c = "extractor1c.interface.console:main"
 extractor1c-mcp = "extractor1c.mcp_server:main"
 
 [tool.setuptools]

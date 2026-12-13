@@ -1,6 +1,7 @@
 """Dedicated JSON-only proxy for the published Extractor HTTP API."""
 import secrets
 from ... import __version__
+from ...application.capabilities import project_settings_payload
 from fastapi import Depends, FastAPI, HTTPException, Header
 from ...domain.epa.contract import SCHEMAS
 from ...domain.epa.errors import ProjectsApiError
@@ -28,7 +29,12 @@ def client():
 def endpoint_for(route):
     def endpoint(body: SCHEMAS[route], api: ProjectsApiClient = Depends(client)):
         try:
-            return api.call(route, body.model_dump())
+            # Keep omitted optional flags omitted across second validation
+            # at the native HTTP boundary.
+            payload = body.model_dump(exclude_none=True)
+            if route in {"projects/preview", "projects/create", "projects/update"}:
+                payload = project_settings_payload(payload, api.call)
+            return api.call(route, payload)
         except ProjectsApiError as exc:
             if exc.rejected_before_write:
                 raise HTTPException(exc.status, exc.rejection()) from None

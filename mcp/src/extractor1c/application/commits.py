@@ -18,8 +18,10 @@ from ..domain.operations.plan import Action
 from ..domain.projects.changes import ProjectChange, ProjectRowsAppend, ProjectReceiverChange
 from ..domain.projects.connections import bind_project_connection
 from ..domain.projects.definition import GroupProjectDefinition, ProjectDefinition
-from ..domain.projects.payloads import uses_column_names, uses_dotted_field_addition, uses_query_source
-from .capabilities import require_capabilities
+from ..domain.projects.payloads import (
+    missing_project_setting_flags, uses_column_names, uses_dotted_field_addition, uses_query_source,
+)
+from .capabilities import project_settings_payload, require_capabilities
 from .errors import ApplicationError, LicenseRejected
 from .ports import AppContext
 from .responses import project_response
@@ -70,12 +72,13 @@ def commit(ctx: AppContext, plan_id: str | None, operation_id: str, action: Acti
     if replay is not None:
         return {"planId": plan.plan_id, "operationId": operation_id,
                 "replayed": True, "result": project_response(ctx, replay, plan.payload.get("projectName", ""))}
+    epa = None
     if direct_payload is not None and _must_confirm_direct_capabilities(ctx, direct_payload):
         # Replay above is entirely local, including when 1C is offline. Only a
         # newly frozen request needs the native SQL guard capability. A failed
         # readiness read cannot have applied the later business operation.
         try:
-            _confirm_direct_capabilities(ctx, direct_payload)
+            epa = _confirm_direct_capabilities(ctx, direct_payload)
         except Exception:
             store.reject(operation_id, {"code": "DIRECT_SQL_CAPABILITY_UNAVAILABLE",
                          "error": "Native direct SQL capability could not be confirmed.", "writeApplied": False})
@@ -88,14 +91,21 @@ def commit(ctx: AppContext, plan_id: str | None, operation_id: str, action: Acti
             raise
     if uses_query_source(plan.payload):
         try:
-            require_capabilities(ctx.call, "query_sources")
+            if epa is None:
+                epa = require_capabilities(ctx.call, "query_sources")
+            elif not epa.supports("query_sources"):
+                raise ApplicationError(CAPABILITY_REQUIRED["query_sources"])
         except Exception:
             store.reject(operation_id, {"code": "QUERY_SOURCES_UNAVAILABLE",
                          "error": "Native query source capability could not be confirmed.", "writeApplied": False})
             raise
     try:
-        wire_payload = (resolve_state(plan.payload, ctx.call, ctx.state_scope)
-                        if str(plan.payload.get("expectedState", "")).startswith(PREFIX) else plan.payload)
+        # A retry returns the saved result before any capability request.
+        # Existing preview plans already contain the exact approved flags.
+        wire_payload = (project_settings_payload(plan.payload, ctx.call, epa)
+                        if direct_payload is not None else plan.payload)
+        if str(wire_payload.get("expectedState", "")).startswith(PREFIX):
+            wire_payload = resolve_state(wire_payload, ctx.call, ctx.state_scope)
     except ValueError as exc:
         store.reject(operation_id, {"code": "PROJECT_STATE_CONFLICT", "error": str(exc), "writeApplied": False})
         raise ApplicationError(str(exc)) from None
@@ -119,7 +129,7 @@ def commit(ctx: AppContext, plan_id: str | None, operation_id: str, action: Acti
             if not isinstance(saved, dict) or saved.get("projectRef") != result["projectRef"]:
                 verification = {"status": "unavailable", "reason": "SAVED_PROJECT_IDENTITY_UNCONFIRMED"}
             else:
-                verification = confirm_saved(plan.payload, saved, update_result=result if action == "update" else None)
+                verification = confirm_saved(wire_payload, saved, update_result=result if action == "update" else None)
                 result = {**result, **saved}
         except (ApplicationError, OSError):
             verification = {"status": "unavailable", "reason": "READBACK_UNAVAILABLE",
@@ -143,10 +153,11 @@ def require_definite_outcome(ctx: AppContext, action: str, payload: dict[str, An
 
 
 def _must_confirm_direct_capabilities(ctx: AppContext, payload: dict[str, Any]) -> bool:
-    return not ctx.direct_capability.has() or "fieldChanges" in payload or uses_column_names(payload)
+    return (not ctx.direct_capability.has() or "fieldChanges" in payload or uses_column_names(payload)
+            or missing_project_setting_flags(payload))
 
 
-def _confirm_direct_capabilities(ctx: AppContext, payload: dict[str, Any]) -> None:
+def _confirm_direct_capabilities(ctx: AppContext, payload: dict[str, Any]) -> PublishedEpa:
     readiness = ctx.call("service/readiness", {})
     published = PublishedEpa.from_readiness(readiness)
     required = ["direct_sql_operations"]
@@ -162,3 +173,4 @@ def _confirm_direct_capabilities(ctx: AppContext, payload: dict[str, Any]) -> No
     if missing is not None:
         raise ApplicationError(CAPABILITY_REQUIRED[missing])
     ctx.direct_capability.remember(readiness)
+    return published

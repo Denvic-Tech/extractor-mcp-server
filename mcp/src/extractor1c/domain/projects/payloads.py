@@ -1,5 +1,29 @@
 """Признаки полезной нагрузки проекта, от которых зависят требуемые возможности EPA."""
+from copy import deepcopy
 from typing import Any
+
+
+_PROJECT_SETTING_FLAGS = ("includeGuids", "includeMetadataTypes")
+
+
+def _source_definitions(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    if "rows" in payload:
+        return payload["rows"]
+    if "definition" in payload:
+        return [payload["definition"]]
+    return [payload] if "object" in payload or "queryText" in payload else []
+
+
+def missing_project_setting_flags(payload: dict[str, Any]) -> bool:
+    return any(key not in row for row in _source_definitions(payload) for key in _PROJECT_SETTING_FLAGS)
+
+
+def with_legacy_project_defaults(payload: dict[str, Any]) -> dict[str, Any]:
+    result = deepcopy(payload)
+    for row in _source_definitions(result):
+        for key in _PROJECT_SETTING_FLAGS:
+            row.setdefault(key, True)
+    return result
 
 
 def uses_query_source(payload: dict[str, Any]) -> bool:

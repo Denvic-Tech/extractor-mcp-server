@@ -1,6 +1,7 @@
-"""Сервер FastMCP и декораторы, которыми инструменты в нём регистрируются."""
+"""Регистрация общих команд Экстрактора для FastMCP и консоли."""
 import asyncio
 from contextlib import contextmanager
+from dataclasses import dataclass
 from functools import wraps
 import inspect
 import os
@@ -10,6 +11,7 @@ from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
+from pydantic import BaseModel
 
 from ... import __version__
 from ...application.errors import ApplicationError, LicenseRejected
@@ -45,6 +47,23 @@ _Parameters = ParamSpec("_Parameters")
 _Result = TypeVar("_Result")
 
 
+@dataclass(frozen=True)
+class Command:
+    """Описание команды для CLI, полученное при регистрации инструмента.
+
+    handler выполняет те же проверки базы и обработку ошибок, что и MCP.
+    arguments хранит модель Pydantic с типами и значениями по умолчанию.
+    write помечает в справке действия записи по аннотации инструмента.
+    """
+
+    handler: Callable
+    arguments: type[BaseModel]
+    write: bool
+
+
+commands: dict[str, Command] = {}
+
+
 class LicenseRejectedToolError(ToolError):
     """Confirmed refusal by the 1C license gate, before any project/table write."""
 
@@ -75,14 +94,12 @@ def tool_errors(function: Callable[_Parameters, _Result]) -> Callable[_Parameter
     return guarded
 
 
-def _forbid_unknown_arguments(name: str) -> None:
+def _forbid_unknown_arguments(registered) -> None:
     """Закрыть схему аргументов инструмента до любого обращения к 1С.
 
     Модель аргументов FastMCP по умолчанию молча отбрасывает лишние поля, а
     публичной настройки для этого нет, поэтому правим созданную модель.
     """
-    registered = mcp._tool_manager.get_tool(name)
-    assert registered is not None
     argument_model = registered.fn_metadata.arg_model
     argument_model.model_config = {**argument_model.model_config, "extra": "forbid"}
     argument_model.model_rebuild(force=True)
@@ -92,10 +109,10 @@ def _forbid_unknown_arguments(name: str) -> None:
 def threaded_tool(
     *, annotations: ToolAnnotations, forbid_unknown: bool = False,
 ) -> Callable[[Callable[_Parameters, _Result]], Callable[_Parameters, _Result]]:
-    """Register blocking tools off the event loop; keep direct Python calls intact.
+    """Зарегистрировать синхронную команду и асинхронный обработчик MCP.
 
-    DCC polling uses synchronous HTTP and sleep. ContextVars propagate into the
-    worker, keeping the authenticated principal and selected base isolated.
+    Ожидание DCC занимает рабочий поток. asyncio.to_thread переносит
+    в него контекст пользователя и базы, освобождая цикл обработки MCP.
     """
     def register(function: Callable[_Parameters, _Result]) -> Callable[_Parameters, _Result]:
         guarded = function if getattr(function, "_reports_tool_errors", False) else tool_errors(function)
@@ -107,15 +124,26 @@ def threaded_tool(
             return await asyncio.to_thread(guarded, *args, **kwargs)
 
         mcp.tool(annotations=annotations)(execute)
+        registered = mcp._tool_manager.get_tool(function.__name__)
+        assert registered is not None
         if forbid_unknown:
-            _forbid_unknown_arguments(function.__name__)
+            _forbid_unknown_arguments(registered)
+        # Берём окончательную модель после закрытия схемы. Консоли нужен
+        # синхронный обработчик, а MCP выполняет его через asyncio.to_thread.
+        commands[function.__name__] = Command(
+            guarded, registered.fn_metadata.arg_model, annotations.readOnlyHint is not True,
+        )
         return guarded
 
     return register
 
 
 def base_tool(function):
-    """Expose base selection and bind all nested calls to one authorized target."""
+    """Добавить base_id в сигнатуру и закрепить выбранную базу до выхода из вызова.
+
+    Вложенные сценарии используют один Target. Сброс по токену в finally
+    восстанавливает прежний контекст и при исключении.
+    """
     @wraps(function)
     def wrapped(*args, base_id: str | None = None, **kwargs):
         with reported_to_client():

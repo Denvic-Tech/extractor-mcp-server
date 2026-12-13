@@ -9,6 +9,7 @@
 from typing import Any
 
 from ..domain.identifiers import is_uuid
+from ..domain.epa.capabilities import PublishedEpa
 from ..domain.projects.changes import (
     ProjectFieldMappingChange, ProjectPreview, ProjectReceiverRepair, ProjectRowChange, ProjectRowSettingsChange,
     ProjectUpdate, ProjectReceiverChange,
@@ -18,7 +19,7 @@ from ..domain.projects.payloads import (
     matches_field_mapping_row, uses_column_names, uses_dotted_field_addition, uses_query_source,
 )
 from ..domain.projects.summaries import preview_summary
-from .capabilities import require_capabilities
+from .capabilities import project_settings_payload, require_capabilities
 from .connections import resolve_project_connection
 from .errors import ApplicationError
 from .ports import AppContext
@@ -31,22 +32,23 @@ def preview_project_definition(ctx: AppContext, definition: ProjectPreview,
     raw_payload = definition.model_dump(exclude_none=True)
     if isinstance(definition, ProjectReceiverChange):
         return _preview_receiver_change(ctx, raw_payload)
-    if uses_query_source(raw_payload):
-        require_capabilities(ctx.call, "query_sources")
-    if uses_column_names(raw_payload):
-        # Старая EPA должна быть отклонена до изменяющего вызова, а не после него.
-        require_capabilities(ctx.call, "column_names")
     if isinstance(definition, ProjectFieldMappingChange):
         return _preview_field_mapping(ctx, definition, raw_payload)
     rows = raw_payload.get("rows", [raw_payload.get("definition", raw_payload)])
     uses_row_settings = isinstance(definition, ProjectRowSettingsChange) or any(
         "rowSettings" in row for row in rows
     )
+    required = []
+    if uses_query_source(raw_payload):
+        required.append("query_sources")
+    if uses_column_names(raw_payload):
+        required.append("column_names")
     if uses_row_settings:
-        require_capabilities(ctx.call, "row_settings")
+        required.append("row_settings")
+    epa = require_capabilities(ctx.call, *required) if required else None
     if isinstance(definition, ProjectRowSettingsChange):
         return _preview_row_settings(ctx, definition, raw_payload)
-    return _preview_with_receiver(ctx, definition, raw_payload, rows, uses_row_settings, metadata_snapshot_id)
+    return _preview_with_receiver(ctx, definition, raw_payload, rows, uses_row_settings, metadata_snapshot_id, epa)
 
 
 def _preview_receiver_change(ctx: AppContext, payload: dict[str, Any]) -> dict[str, Any]:
@@ -148,7 +150,7 @@ def _preview_row_settings(ctx: AppContext, definition: ProjectRowSettingsChange,
 
 def _preview_with_receiver(ctx: AppContext, definition: ProjectPreview, raw_payload: dict[str, Any],
                            rows: list[dict[str, Any]], uses_row_settings: bool,
-                           metadata_snapshot_id: str | None) -> dict[str, Any]:
+                           metadata_snapshot_id: str | None, epa: PublishedEpa | None) -> dict[str, Any]:
     repair = isinstance(definition, ProjectReceiverRepair)
     if repair:
         require_capabilities(ctx.call, "mysql_receiver_repair")
@@ -165,6 +167,9 @@ def _preview_with_receiver(ctx: AppContext, definition: ProjectPreview, raw_payl
                           and choice.get("type", "").casefold() == "mysql"
                           for choice in selection["choices"]):
         raise ApplicationError("Receiver repair requires the saved MySQL connection")
+    # Keep the exact legacy or inherited settings agreed in this preview
+    # when the client later applies the plan.
+    payload = project_settings_payload(payload, ctx.call, epa)
     preview = ctx.call("projects/preview", _resolve(ctx, payload))
     if repair and (not isinstance(preview, dict)
                    or preview.get("receiverRepair") != definition.receiverRepair

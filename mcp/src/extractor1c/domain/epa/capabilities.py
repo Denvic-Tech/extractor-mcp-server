@@ -22,6 +22,7 @@ CAPABILITY_REQUIRED = {
     "mysql_receiver_repair": "MySQL receiver repair requires the mysql_receiver_repair EPA capability; update EPA",
     "query_diagnostics": "Query diagnostics require the query_diagnostics EPA capability; update EPA",
     "receiver_inspection": "Receiver inspection is not advertised by the selected EPA publication; update EPA",
+    "metadata_source_count": "Counting 1C source rows requires the metadata_source_count EPA capability; update EPA",
 }
 
 

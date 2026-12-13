@@ -132,7 +132,7 @@ def test_mcp_protocol_and_backend_dispatch():
             "clientInfo": {"name": "test", "version": "1"},
         })
         assert initialized["serverInfo"]["name"] == "extractor1c"
-        assert initialized["serverInfo"]["version"] == "3.3.14"
+        assert initialized["serverInfo"]["version"] == "3.3.16"
         assert "preview_project" in initialized["instructions"]
         assert "list_skills" in initialized["instructions"]
         assert "get_skill" in initialized["instructions"]
@@ -335,6 +335,7 @@ def test_preview_binds_payload_and_completed_operation_replays():
     }]}
     with patch("extractor1c.interface.mcp.runtime.call_api", side_effect=lambda route, body: (
         [{"name": row["connectionName"]}] if route == "connections/list" else
+        {"capabilities": ["extractor_settings_full"]} if route == "service/readiness" else
         {"connectionName": row["connectionName"]} if route == "projects/verify" else preview_value
     )) as backend:
         planned = preview_project(append)

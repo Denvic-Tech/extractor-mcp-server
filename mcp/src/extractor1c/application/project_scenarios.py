@@ -10,7 +10,7 @@ from uuid import uuid4
 from ..domain.decisions import field_choices
 from ..domain.identifiers import is_uuid
 from ..domain.operations.errors import OperationStoreError, PlanExpired, ScenarioConflict
-from ..domain.projects.changes import ProjectPreview, ProjectUpdate
+from ..domain.projects.changes import ProjectPreview, ProjectRowChange, ProjectUpdate
 from ..domain.projects.definition import GroupProjectDefinition, ProjectDefinition
 from ..domain.projects.connections import bind_project_connection
 from ..domain.projects.scenario import ScenarioInput, failure_decision
@@ -28,11 +28,20 @@ def scenario(ctx: AppContext, request: ScenarioInput,
             if definition is None:
                 raise ApplicationError("Start a scenario with a typed project definition")
             payload = definition.model_dump(exclude_none=True)
+            row = definition.definition if isinstance(definition, ProjectRowChange) else definition
+            object_row = isinstance(row, ProjectDefinition) and row.queryText is None
+            can_select_segments = object_row and not (row.segmentation or row.segment or row.segmentField)
+            if request.selectSegments and not can_select_segments:
+                raise ApplicationError("Segment selection requires an object row without a chosen segmentation")
             basic = isinstance(definition, ProjectDefinition) and bool(payload.get("object"))
+            select_segments = (request.selectSegments if request.selectSegments is not None
+                               else basic and can_select_segments and row.segmentation is None)
             creating = isinstance(definition, (ProjectDefinition, GroupProjectDefinition))
             state = ctx.operations.create_scenario({
                 "payload": payload, "stage": "prepare",
-                "selectSegments": basic and definition.segmentation is None,
+                "selectSegments": select_segments,
+                "useMetadataBatchSize": select_segments and "maxItemsPerBatch" not in row.model_fields_set
+                and (row.rowSettings is None or row.rowSettings.queueBatchSize is None),
                 "selectFields": basic and "selectedFields" not in definition.model_fields_set,
                 "initialize": request.initialize if creating or request.initialize is not None else False,
                 "export": request.export if creating or request.export is not None else False,
@@ -84,13 +93,25 @@ def _select(state: dict, selected: str | list[str]) -> None:
             or len(values) > 1 and not state.get("multiple")):
         raise ApplicationError("Select only the returned compatible choices for this scenario revision")
     stage = state["stage"]
+    state.pop("options", None)
+    state.pop("question", None)
     if stage == "connection":
         state["payload"]["connectionName"] = options[values[0]]["value"]
         state["stage"] = "prepare"
     elif stage == "segments":
         choice = options[values[0]]
-        if "value" in choice:
-            state["payload"].update(choice["value"])
+        if "grouping" in choice:
+            _select_regular_segment(state, choice, options)
+        else:
+            # Previously saved scenarios have complete groupings under value.
+            _segment_definition(state).update(choice.get("value", {}))
+            state.update(selectSegments=False, stage="prepare")
+    elif stage == "initialization_segment":
+        grouping = options[values[0]].get("grouping")
+        if grouping is not None:
+            segments = _segment_definition(state)["segmentation"]
+            segments[0]["initialization"] = False
+            segments.append({**grouping, "regular": False, "initialization": True, "extended": False})
         state.update(selectSegments=False, stage="prepare")
     elif stage == "fields":
         if "all_fields" in values and len(values) != 1:
@@ -120,8 +141,27 @@ def _select(state: dict, selected: str | list[str]) -> None:
                 state["stage"] = "after_write"
     else:
         raise ApplicationError("This scenario is not awaiting a choice")
-    state.pop("options", None)
-    state.pop("question", None)
+
+
+def _segment_definition(state: dict[str, Any]) -> dict[str, Any]:
+    payload = state["payload"]
+    return payload.get("definition", payload)
+
+
+def _select_regular_segment(state: dict[str, Any], choice: dict[str, Any],
+                            options: dict[str, dict[str, Any]]) -> None:
+    definition = _segment_definition(state)
+    definition["segmentation"] = [
+        {**choice["grouping"], "regular": True, "initialization": True, "extended": False},
+    ]
+    if state["useMetadataBatchSize"]:
+        definition["maxItemsPerBatch"] = choice["batchSize"]
+    initialization = [{"id": "same_as_regular", "label": "То же разбиение, что для регулярной выгрузки"}]
+    initialization.extend(
+        {"id": "initialization:" + item["id"], "label": item["label"], "grouping": item["grouping"]}
+        for item in options.values() if "grouping" in item and item["grouping"] != choice["grouping"]
+    )
+    _ask(state, "initialization_segment", "Выберите сегмент для инициализации.", initialization)
 
 
 def _run(ctx: AppContext, state: dict[str, Any]) -> dict[str, Any]:
@@ -181,10 +221,12 @@ def _prepare(ctx: AppContext, state: dict) -> None:
     from pydantic import TypeAdapter
     definition = TypeAdapter(ProjectPreview | ProjectUpdate).validate_python(state["payload"])
     if state["selectSegments"]:
+        segment_definition = _segment_definition(state)
         # Metadata determines candidates; only EPA approves the resulting mapping.
         try:
-            page = metadata.describe_fields(ctx, state["payload"]["object"], "", False, 0, 100, None)
-            candidates = field_choices(page, state["payload"]["object"])
+            object_name = segment_definition["object"]
+            page = metadata.describe_fields(ctx, object_name, "", False, 0, 100, None)
+            candidates = field_choices(page, object_name)
         except GatewayError as exc:
             if ctx.transport != "dcc" or exc.status != 404:
                 raise
@@ -192,20 +234,22 @@ def _prepare(ctx: AppContext, state: dict) -> None:
             # helper from generating its own mapping on the SAME DCC route.
             # Offer an explicit choice; never invent metadata or switch routes.
             candidates = {"segmentChoices": [], "choicesComplete": False}
-            state["metadataDecision"] = {"code": "DCC_METADATA_UNAVAILABLE",
-                                         "nextAction": "choose_native_helper_settings"}
-        choices = [{"id": "native_defaults", "label": "Штатные настройки Помощника"},
-                   {"id": "no_segments", "label": "Без сегментации", "value": {"segmentation": []}}]
+            next_action = ("choose_native_helper_settings" if "segmentation" not in segment_definition
+                           else "choose_available_segmentation")
+            state["metadataDecision"] = {"code": "DCC_METADATA_UNAVAILABLE", "nextAction": next_action}
+        choices = []
+        if "segmentation" not in segment_definition:
+            choices.append({"id": "native_defaults", "label": "Штатные настройки Помощника"})
+        choices.append({"id": "no_segments", "label": "Без сегментации", "value": {"segmentation": []}})
         for field in candidates["segmentChoices"]:
             for segment in field["segments"]:
-                grouping = {"field": field["field"], "segment": segment,
-                            "regular": True, "extended": False, "initialization": True}
                 batch = field["regularValueBatchSize"] if segment == "По значению" else 0
                 choices.append({"id": "segment:" + str(len(choices)),
                                 "label": field["field"] + ": " + segment,
-                                "value": {"segmentation": [grouping], "maxItemsPerBatch": batch}})
+                                "grouping": {"field": field["field"], "segment": segment},
+                                "batchSize": batch})
         state["choicesComplete"] = candidates["choicesComplete"]
-        _ask(state, "segments", "Выберите сегмент для регулярной выгрузки и инициализации.", choices)
+        _ask(state, "segments", "Выберите сегмент для регулярной выгрузки.", choices)
         return
     native = (project_preview.preview_project_properties(ctx, definition) if isinstance(definition, ProjectUpdate)
               else project_preview.preview_project_definition(ctx, definition))

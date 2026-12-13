@@ -100,6 +100,8 @@ def test_template_reuses_native_preview_and_create_plan(tmp_path):
         seen.append((route, payload))
         if route == "connections/list":
             return [{"name": "receiver"}]
+        if route == "service/readiness":
+            return {"capabilities": ["extractor_settings_full"]}
         assert route == "projects/preview"
         return {"projectName": "test_order", "source": "Документ.ЗаказКлиента",
                 "table": "test_order", "fields": [{"source": "Ссылка", "target": "id", "type": "String"}],
@@ -110,5 +112,5 @@ def test_template_reuses_native_preview_and_create_plan(tmp_path):
     assert result["approved"]
     assert result["action"] == "create"
     assert result["planId"]
-    assert [r for r, _ in seen] == ["connections/list", "projects/preview"]
+    assert [r for r, _ in seen] == ["connections/list", "service/readiness", "projects/preview"]
     assert seen[-1][1] == definition.model_dump(exclude_none=True)

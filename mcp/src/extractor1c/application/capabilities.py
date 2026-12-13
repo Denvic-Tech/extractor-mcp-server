@@ -1,6 +1,8 @@
 """Ранняя проверка возможностей EPA до того, как сценарий что-либо изменит."""
 from ..domain.epa.capabilities import CAPABILITY_REQUIRED, PublishedEpa
-from .errors import ApplicationError
+from ..domain.epa.errors import ProjectsApiError
+from ..domain.projects.payloads import missing_project_setting_flags, with_legacy_project_defaults
+from .errors import ApplicationError, GatewayError
 from .ports import CallApi
 
 
@@ -16,3 +18,22 @@ def require_capabilities(call_api: CallApi, *names: str) -> PublishedEpa:
     if missing is not None:
         raise ApplicationError(CAPABILITY_REQUIRED[missing])
     return epa
+
+
+def project_settings_payload(payload: dict, call_api: CallApi,
+                             epa: PublishedEpa | None = None) -> dict:
+    """Keep the original defaults for EPA without settings inheritance."""
+    if not missing_project_setting_flags(payload):
+        return payload
+    if epa is None:
+        try:
+            epa = published_epa(call_api)
+        except (GatewayError, ProjectsApiError) as exc:
+            # Old publications may not expose readiness. Other failures
+            # provide no basis for submitting an operation.
+            if exc.status not in {400, 404}:
+                raise
+            return with_legacy_project_defaults(payload)
+    # Earlier EPA validates a closed definition with both Boolean flags.
+    # On modern EPA omitted flags are deliberate: 1C applies base settings.
+    return payload if epa.supports("extractor_settings_full") else with_legacy_project_defaults(payload)

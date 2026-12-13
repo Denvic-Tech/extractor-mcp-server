@@ -8,6 +8,9 @@ class ScenarioInput(StrictRequest):
     scenarioId: str | None = Field(default=None, pattern=r"^scenario:[0-9a-f-]{36}$")
     revision: StrictInt | None = Field(default=None, ge=0)
     choice: str | list[str] | None = None
+    selectSegments: StrictBool | None = Field(
+        default=None, description="Choose regular and initialization segments in the server scenario."
+    )
     initialize: StrictBool | None = None
     export: StrictBool | None = None
     wait: StrictBool | None = None
@@ -19,8 +22,8 @@ class ScenarioInput(StrictRequest):
         if self.scenarioId is None and self.choice is not None:
             raise ValueError("Start the scenario before selecting a returned choice")
         if self.scenarioId is not None and any(
-                value is not None for value in (self.initialize, self.export, self.wait)):
-            raise ValueError("Use the returned yes/no choices to change an existing scenario")
+                value is not None for value in (self.selectSegments, self.initialize, self.export, self.wait)):
+            raise ValueError("Use the returned choices to change an existing scenario")
         return self
 
 

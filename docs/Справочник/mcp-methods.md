@@ -1,6 +1,73 @@
-# Методы MCP
+# Команды MCP и CLI
 
-Фактически доступные инструменты показывает `tools/list` подключённого сервера.
+В обоих режимах доступны 36 операций. В MCP имя из таблицы передаётся как
+имя инструмента. В CLI оно следует за `extractor1c`. Выберите раздел или
+откройте [сценарии применения](use-cases.md).
+
+- [Подключение и навыки](commands/access.md) (7)
+- [Поиск и анализ метаданных](commands/metadata.md) (6)
+- [Проекты и планы](commands/projects.md) (8)
+- [Шаблоны проектов](commands/templates.md) (3)
+- [Очередь, выгрузка и контроль](commands/execution.md) (9)
+- [Расписание](commands/schedule.md) (3)
+
+## Как читать справочник
+
+Например, для проверки базы в MCP вызовите `readiness` с аргументами
+`{"base_id":"erp"}`. В CLI используйте `extractor1c readiness --base-id erp`.
+Указывайте параметры после имени команды. В JSON сохраняйте подчёркивания,
+в именах флагов заменяйте их на дефисы. Для вложенных объектов удобно использовать
+`--input файл.json`. Если в примере указан `--input`, сохраните в файл JSON
+из блока MCP этой же команды.
+
+Список установленной версии показывает `tools/list` в MCP или
+`extractor1c --help` в CLI. Для точных типов вложенных полей откройте
+`inputSchema` инструмента либо выполните `extractor1c ИМЯ --schema`.
+[Коды завершения и вывод CLI](cli.md#интерфейс-для-агента).
+
+## Указатель команд
+
+| Команда | Задача | Действие в 1С |
+| --- | --- | --- |
+| [`health`](commands/access.md#health) | Проверить настройки установки | Чтение или проверка |
+| [`list_skills`](commands/access.md#list_skills) | Найти инструкции для агента | Чтение или проверка |
+| [`get_skill`](commands/access.md#get_skill) | Прочитать навык или раздел справки | Чтение или проверка |
+| [`list_bases`](commands/access.md#list_bases) | Выбрать базу | Чтение или проверка |
+| [`readiness`](commands/access.md#readiness) | Проверить доступ к 1С | Чтение или проверка |
+| [`get_extractor_settings`](commands/access.md#get_extractor_settings) | Узнать настройки по умолчанию | Чтение или проверка |
+| [`list_connections`](commands/access.md#list_connections) | Выбрать приёмник данных | Чтение или проверка |
+| [`search_metadata`](commands/metadata.md#search_metadata) | Найти объект по части имени | Чтение или проверка |
+| [`describe_object_fields`](commands/metadata.md#describe_object_fields) | Подобрать поля и сегментацию | Чтение или проверка |
+| [`describe_object`](commands/metadata.md#describe_object) | Описать объект или посчитать строки | Чтение или проверка |
+| [`list_metadata`](commands/metadata.md#list_metadata) | Получить полный каталог объектов | Чтение или проверка |
+| [`get_metadata_snapshot`](commands/metadata.md#get_metadata_snapshot) | Зафиксировать снимок DCC | Чтение или проверка |
+| [`analyze_reference_graph`](commands/metadata.md#analyze_reference_graph) | Раскрыть связанные объекты | Чтение или проверка |
+| [`list_projects`](commands/projects.md#list_projects) | Найти существующую выгрузку | Чтение или проверка |
+| [`verify_project_summary`](commands/projects.md#verify_project_summary) | Сверить сохранённое состояние | Чтение или проверка |
+| [`verify_project`](commands/projects.md#verify_project) | Прочитать параметры проекта | Чтение или проверка |
+| [`preview_project`](commands/projects.md#preview_project) | Подготовить проект или изменение строки | Чтение или проверка |
+| [`preview_project_properties`](commands/projects.md#preview_project_properties) | Проверить изменение свойств | Чтение или проверка |
+| [`get_project_plan`](commands/projects.md#get_project_plan) | Продолжить сценарий или проверить план | Чтение или проверка |
+| [`create_project`](commands/projects.md#create_project) | Сохранить новый проект | Запись |
+| [`update_project`](commands/projects.md#update_project) | Изменить существующий проект | Запись |
+| [`get_project_template_schema`](commands/templates.md#get_project_template_schema) | Получить схему шаблона | Чтение или проверка |
+| [`validate_project_template`](commands/templates.md#validate_project_template) | Проверить шаблон локально | Чтение или проверка |
+| [`preview_project_template`](commands/templates.md#preview_project_template) | Проверить шаблон в выбранной базе | Чтение или проверка |
+| [`preview_project_initialization`](commands/execution.md#preview_project_initialization) | Оценить подготовку очереди | Чтение или проверка |
+| [`initialize_project_queue`](commands/execution.md#initialize_project_queue) | Запустить инициализацию | Запись |
+| [`preview_project_export`](commands/execution.md#preview_project_export) | Проверить готовность к запуску | Чтение или проверка |
+| [`start_project_export`](commands/execution.md#start_project_export) | Запустить выгрузку | Запись |
+| [`get_operation_status`](commands/execution.md#get_operation_status) | Восстановить результат запроса | Чтение или проверка |
+| [`get_project_export_status`](commands/execution.md#get_project_export_status) | Дождаться результата задачи | Чтение или проверка |
+| [`inspect_project_receiver`](commands/execution.md#inspect_project_receiver) | Проверить таблицу приёмника | Чтение или проверка |
+| [`preview_project_export_cancellation`](commands/execution.md#preview_project_export_cancellation) | Проверить возможность остановки | Чтение или проверка |
+| [`cancel_project_export`](commands/execution.md#cancel_project_export) | Запросить остановку | Запись |
+| [`get_project_schedule`](commands/schedule.md#get_project_schedule) | Прочитать расписание | Чтение или проверка |
+| [`preview_project_schedule`](commands/schedule.md#preview_project_schedule) | Подготовить изменение расписания | Чтение или проверка |
+| [`set_project_schedule`](commands/schedule.md#set_project_schedule) | Применить расписание | Запись |
+
+## Настройки выбранной базы
+
 Перед работой с базой вызовите `list_bases` и передавайте выбранный `base_id`
 во все относящиеся к ней вызовы. Возможности методов 1С проверяются через `readiness`.
 
@@ -38,45 +105,6 @@ MCP исключает `ПользовательскиеДанные` из от�
 использует настройки базы. Для создания на старой EPA передайте оба флага явно
 или обновите EPA.
 
-| Группа | Метод | Назначение |
-|---|---|---|
-| Подключение | `list_bases` | Список настроенных прямых баз или доступных совместимых коннекторов DCC. |
-| Подключение | `health` | Проверка настроек MCP без проверки соединения с 1С. |
-| Подключение | `get_extractor_settings` | Чтение общих настроек выбранной базы (`base_id`). HTTP с `extractor_settings` читает базу напрямую. DCC использует последний снимок коннектора. |
-| Подключение | `readiness` | Проверка доступа к API 1С, версий, capabilities и хранилища операций. Не проверяет доступ из 1С к приёмнику. |
-| Инструкции | `list_skills` | Каталог встроенных и пользовательских навыков и их документов. |
-| Инструкции | `get_skill` | Чтение навыка или выбранного справочного документа. |
-| Метаданные | `list_metadata` | Полный список объектов метаданных; для выборочного чтения удобнее `search_metadata`. |
-| Метаданные | `get_metadata_snapshot` | Сведения о снимке метаданных DCC для согласованного чтения страниц и подготовки планов. |
-| Метаданные | `search_metadata` | Поиск объектов по имени и виду с постраничной выдачей. |
-| Метаданные | `describe_object` | Полное описание полей объекта метаданных. |
-| Метаданные | `describe_object_fields` | Отфильтрованная страница полей, типов и ссылочных целей; в DCC учитывайте дату и предупреждения снимка. |
-| Метаданные | `analyze_reference_graph` | Исходящие ссылки, пути связанных объектов, табличные части, циклы и подсказки соединений. |
-| Проекты | `list_connections` | Настроенные в 1С подключения к приёмникам всех типов. |
-| Проекты | `list_projects` | Имена проектов выгрузки выбранной базы; GUID читать из `projectRef` в проверке проекта. |
-| Проекты | `verify_project` | Полные настройки проекта и токен состояния для изменения. |
-| Проекты | `verify_project_summary` | Краткое описание проекта без большого токена состояния. |
-| Проекты | `preview_project` | Проверка создания проекта или изменения его строк с выдачей плана. |
-| Проекты | `preview_project_properties` | Проверка изменения свойств проекта с привязкой к его состоянию. |
-| Проекты | `get_project_plan` | Чтение подготовленного плана и страниц его полей. |
-| Проекты | `create_project` | Создание настроек проекта по плану или в поддерживаемом прямом SQL-режиме. Не запускает выгрузку. |
-| Проекты | `update_project` | Применение изменения по плану или в прямом SQL-режиме; `fieldChanges` требует capability `field_mapping`. Смена таблицы через `receiverChange` требует capability `receiver_change` и обязательного плана; существующая таблица пересоздаётся только после явного подтверждения. |
-| Шаблоны | `get_project_template_schema` | JSON Schema запросов шаблона проекта без обращения к базе. |
-| Шаблоны | `validate_project_template` | Проверка структуры и семантики шаблона без проверки метаданных и приёмника. |
-| Шаблоны | `preview_project_template` | Проверка шаблона в выбранной 1С и подготовка обычного плана создания. |
-| Инициализация | `preview_project_initialization` | Проверка строк, обработчиков и последствий инициализации очереди. |
-| Инициализация | `initialize_project_queue` | Штатная инициализация очереди по плану или GUID проекта в прямом SQL-режиме. |
-| Выгрузка | `preview_project_export` | Проверка немедленного запуска всего проекта без выполнения выгрузки. |
-| Выгрузка | `start_project_export` | Запуск всего проекта по плану или GUID в прямом SQL-режиме; возвращает сведения о задаче. |
-| Выгрузка | `get_project_export_status` | Статус конкретной задачи выгрузки/инициализации по `task_id`; без него — последняя выгрузка. |
-| Остановка | `preview_project_export_cancellation` | Проверка возможности остановки конкретной задачи и подготовка плана. |
-| Остановка | `cancel_project_export` | Запрос согласованной остановки задачи; принятие запроса не означает её завершения. |
-| Расписание | `get_project_schedule` | Фактическое расписание, активность, часовой контекст и блокировки. |
-| Расписание | `preview_project_schedule` | Проверка настройки, включения или приостановки расписания. |
-| Расписание | `set_project_schedule` | Применение плана расписания; включение может запустить выгрузку. |
-| Контроль | `inspect_project_receiver` | Чтение схемы, количества строк или ограниченной выборки приёмника сохранённой строки проекта через 1С. |
-| Контроль | `get_operation_status` | Статус операции записи или запроса запуска без повторения действия. Не заменяет статус задачи выгрузки. |
-
 ## Изменение сохранённой SQL-выгрузки
 
 Для добавления реквизита по ссылке, например `Владелец.Наименование`, выберите
@@ -103,7 +131,7 @@ MCP исключает `ПользовательскиеДанные` из от�
 ## Выполнение операций
 
 Прямые SQL-операции доступны при capability `direct_sql_operations` и поддержке
-прямых аргументов подключённым MCP. Для Kafka, AMQP и 1С Шины требуется preview
+прямых аргументов в установленной версии. Для S3/Parquet, Kafka, AMQP и 1С Шины требуется preview
 и его `plan_id`. Для записи нужен уникальный UUID `operation_id`; при неопределённом
 результате проверяйте исходную операцию, не повторяйте действие с новым ID.
 Создание проекта, инициализация очереди, запуск выгрузки и включение расписания —

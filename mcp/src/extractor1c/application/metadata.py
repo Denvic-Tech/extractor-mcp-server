@@ -6,7 +6,9 @@
 import re
 from typing import Any
 
+from ..domain.metadata.requests import DescribeObjectRequest
 from ..domain.paging import list_payload, page
+from .capabilities import require_capabilities
 from .errors import ApplicationError
 from .ports import AppContext, CallApi
 from .reference_graph import analyze_reference_graph
@@ -36,6 +38,11 @@ def search_metadata(call_api: CallApi, query: str = "", kinds: list[str] | None 
 def describe_object_page(call_api: CallApi, object_name: str, name_filter: str = "",
                          reference_only: bool = False, cursor: int = 0,
                          limit: int = 100) -> dict[str, Any]:
+    """Отобрать поля прямого ответа EPA и вернуть страницу после фильтрации.
+
+    Поле name служит для отбора и обращения к 1С. Синоним передаём для
+    отображения, только если он есть в исходных метаданных.
+    """
     if len(name_filter) > 200:
         raise ValueError("nameFilter is too long")
     fields = list_payload(call_api("metadata/describe", {"object": object_name}), "fields", "items")
@@ -45,7 +52,7 @@ def describe_object_page(call_api: CallApi, object_name: str, name_filter: str =
         if not isinstance(raw, dict):
             continue
         field = {
-            key: raw.get(key) for key in ("name", "type", "types", "kind", "metadataTargets")
+            key: raw.get(key) for key in ("name", "synonym", "type", "types", "kind", "metadataTargets")
             if key in raw
         }
         if folded and folded not in str(field.get("name", "")).casefold():
@@ -96,6 +103,21 @@ def describe_fields(ctx: AppContext, object_name: str, name_filter: str, referen
         return describe_object_page(ctx.call, object_name, name_filter, reference_only, cursor, limit)
     except ValueError as exc:
         raise ApplicationError(str(exc)) from None
+
+
+def count_source_rows(ctx: AppContext, object_name: str) -> dict[str, Any]:
+    """Count readable source rows via live EPA on the selected route."""
+    request = DescribeObjectRequest(object=object_name, countOnly=True)
+    require_capabilities(ctx.call, "metadata_source_count")
+    result = ctx.call("metadata/describe", request.model_dump())
+    count = result.get("sourceCount") if isinstance(result, dict) else None
+    if (not isinstance(count, dict) or result.get("object") != object_name
+            or count.get("exact") is not True or count.get("scope") != "readable_source_rows"
+            or not isinstance(count.get("value"), str) or re.fullmatch(r"0|[1-9][0-9]*", count["value"]) is None):
+        raise ApplicationError("EPA did not return an exact row count for the selected 1C source")
+    return {"object": object_name, "sourceCount": {
+        "value": count["value"], "exact": True, "scope": "readable_source_rows",
+    }}
 
 
 def reference_graph(ctx: AppContext, object_name: str, expand_paths: list[str] | None, max_depth: int,

@@ -37,9 +37,13 @@ SERVER_INSTRUCTIONS = " ".join((
     BASES,
     DIAGNOSTICS,
     "For a server-managed project dialogue, use preview_project(definition=..., scenario={...}). "
+    "Use scenario.selectSegments=true with an empty segmentation array to choose regular and initialization "
+    "segments separately for one object row. Forward the returned choice IDs; MCP assembles the groupings. "
     "Pass already authorized initialize/export/wait choices. Return only offered choice IDs with scenarioId and revision. "
     "Forward nextCall with its exact operation_id and base_id within the user's authorized scope, then read "
     "get_project_plan(plan_id=scenarioId). The scenario persists choices and operation identities across restarts; "
     "it does not perform business writes. Native helper owns SQL types and receiver creation; never reconstruct its DDL.",
+    "When asked for the source row count, use describe_object(count_only=true) on the same base with the "
+    "metadata_source_count capability. Report the exact sourceCount.value returned by EPA without numerical conversion.",
     "Prefer compact decisions: metadata segmentChoices and graph choices, preview/plan decision, saved-write verification, receiver verification and task decision. Use details=true only when needed. Reuse the short stateToken returned by verify_project_summary or a saved write as expectedState; never reconstruct a native snapshot. Use bounded wait_seconds to wait on the same task without restarting it.",
 ))

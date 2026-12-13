@@ -1,4 +1,9 @@
-"""Инструменты проектов: чтение, предпросмотр, создание и изменение."""
+"""Чтение, планирование и запись проектов через общие сценарии MCP и CLI.
+
+Согласованный план передаётся по plan_id. Для прямой SQL-записи вызывающий
+передаёт definition или change и собственный operation_id. Диалог возвращает
+следующее действие и идентификаторы для продолжения в другом вызове.
+"""
 from typing import Any
 
 from pydantic import Field
@@ -100,6 +105,7 @@ def get_project_plan(plan_id: str, cursor: int = 0, limit: int = 100, details: b
 
 
 def _scenario_response(value: dict[str, Any]) -> dict[str, Any]:
+    """Закрепить базу в подсказках для ответа и следующего вызова клиента."""
     target = runtime._target.get()
     if target is not None:
         for name in ("nextCall", "reply"):

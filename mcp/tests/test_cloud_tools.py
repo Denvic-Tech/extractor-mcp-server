@@ -9,13 +9,14 @@ def test_metadata_search_and_field_paging():
             return ["Справочник.Валюты", "Документ.Заказ", "Справочник.Контрагенты"]
         return [
             {"name": "Ссылка", "type": "CatalogRef", "kind": "СтандартныйРеквизит",
-             "metadataTargets": ["Справочник.Валюты"]},
+             "metadataTargets": ["Справочник.Валюты"], "synonym": "Ссылка на валюту"},
             {"name": "Код", "type": "String", "kind": "СтандартныйРеквизит", "metadataTargets": []},
         ]
     result = search_metadata(api, "конт", ["Справочник"], 0, 10)
     assert result["items"] == ["Справочник.Контрагенты"]
     fields = describe_object_page(api, "Справочник.Валюты", reference_only=True)
     assert [item["name"] for item in fields["items"]] == ["Ссылка"]
+    assert fields["items"][0]["synonym"] == "Ссылка на валюту"
 
 
 def test_verify_summary_replaces_large_state_token():

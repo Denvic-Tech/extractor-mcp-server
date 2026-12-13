@@ -1,5 +1,5 @@
 {
-  "instructionsSha256": "1499af5918912d988af7a7cbae2374d0bd593f2269e0be4a65c647e772fb0f97",
+  "instructionsSha256": "d57121c307f04f228b4666f25fca9981a22fd37d061844c68c1e91880c32696f",
   "serverName": "extractor1c",
   "tools": {
     "analyze_reference_graph": {
@@ -68,10 +68,11 @@
         "idempotentHint": true,
         "readOnlyHint": true
       },
-      "description": "Read every field of a 1C metadata object. Prefer describe_object_fields.",
+      "description": "Read object fields, or count readable rows of its physical 1C table when count_only is true.",
       "forbidsUnknown": false,
       "parameters": [
         "base_id",
+        "count_only",
         "object"
       ],
       "required": [

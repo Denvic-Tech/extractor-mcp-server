@@ -123,7 +123,7 @@ def main() -> int:
     Exit 0 on success; failure prints no credentials. --configure-only skips
     dependency installation and startup. --overwrite preserves a private backup.
     """
-    parser = argparse.ArgumentParser(description="Пошаговая установка MCP Экстрактора 1С")
+    parser = argparse.ArgumentParser(description="Установка MCP и CLI Экстрактора 1С")
     parser.add_argument("--configure-only", action="store_true", help="Только создать настройки")
     parser.add_argument("--overwrite", action="store_true", help="Заменить настройки с резервной копией")
     args = parser.parse_args()
@@ -134,7 +134,7 @@ def main() -> int:
         print(".env или bases.yaml уже существует. Ничего не изменено. См. --overwrite.")
         return 1
     try:
-        print("Установка MCP Экстрактора 1С. Пароли вводятся скрыто. Базу 1С установщик не изменяет.")
+        print("Установка MCP и CLI Экстрактора 1С. Пароли вводятся скрыто. Базу 1С установщик не изменяет.")
         deployment = "docker" if yes("Запускать в Docker?") else "local"
         mode = "dcc" if yes("Использовать DCC v2?") else "direct_http"
         connection = {}
@@ -169,8 +169,10 @@ def main() -> int:
                 venv.EnvBuilder(with_pip=True).create(environment)
                 python = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
                 subprocess.run([str(python), "-m", "pip", "install", "-e", "."], cwd=directory, check=True)
-            print("Запуск из mcp/: .venv/Scripts/python.exe -m extractor1c.mcp_server (Windows)")
-            print("или .venv/bin/python -m extractor1c.mcp_server (Unix). Для ИИ-клиента добавьте --transport stdio.")
+            # Обе точки входа доступны в одном локальном окружении после pip install -e .
+            scripts = ".venv/Scripts" if os.name == "nt" else ".venv/bin"
+            print(f"CLI из mcp/: ./{scripts}/extractor1c --help")
+            print(f"MCP из mcp/: ./{scripts}/extractor1c-mcp (HTTP) или добавьте --transport stdio.")
         return 0
     except (ValueError, OSError, subprocess.CalledProcessError):
         print("Установка не завершена: проверьте введённый URL, компоненты и права. Секреты не выводятся.")

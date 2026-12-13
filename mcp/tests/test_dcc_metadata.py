@@ -112,6 +112,87 @@ def test_direct_route_rejects_dcc_snapshot_id(monkeypatch):
         server.search_metadata(snapshot_id=SNAPSHOT, base_id="direct")
 
 
+def test_source_count_uses_live_dcc_and_preserves_a_large_decimal_string(tmp_path, monkeypatch):
+    from extractor1c import mcp_server as server
+    from extractor1c.infrastructure import targets as transport
+    from extractor1c.infrastructure.operation_store import OperationStore
+    from extractor1c.infrastructure.targets import Target
+    from tests.test_transport import Response
+
+    config = settings()
+    monkeypatch.setattr(server.runtime, "resolve_target", lambda *args: Target(config, BASE, "identity"))
+    monkeypatch.setattr(server.runtime, "ApiSettings", lambda **kwargs: config)
+    store = OperationStore(tmp_path / "count.sqlite")
+    monkeypatch.setattr(server.runtime, "operation_store", lambda: store)
+    operations = {}
+    source = "Справочник.Номенклатура"
+    count = {"value": "9007199254740993", "exact": True, "scope": "readable_source_rows"}
+    expected = [
+        ("service/readiness", {}, {"methodsVersion": "3.3.6", "capabilities": ["metadata_source_count"]}),
+        ("metadata/describe", {"object": source, "countOnly": True}, {"object": source, "sourceCount": count}),
+        ("metadata/describe", {"object": source}, [{"name": "Код", "type": "String"}]),
+    ]
+
+    class RelaySession:
+        def close(self):
+            pass
+
+        def request(self, method, url, **kwargs):
+            assert url.startswith("https://dcc.test/api/")
+            if url.endswith("/users/login"):
+                return Response({"data": {"access_token": "token"}})
+            assert f"/connectors/{BASE}/mcp/operations" in url
+            if method == "POST":
+                body = kwargs["json"]
+                route, payload, result = expected.pop(0)
+                assert (body["method"], body["payload"]) == (route, payload)
+                identity = body["operation_id"]
+                operations[identity] = {"operation_id": identity, "task_id": identity, "method": route,
+                    "status": "completed", "result_ready": True, "http_status": 200, "result": result}
+                return Response({"data": {"operation_id": identity, "task_id": identity, "status": "queued"}})
+            return Response({"data": operations[url.rsplit("/", 1)[1]]})
+
+    monkeypatch.setattr(transport.requests, "Session", RelaySession)
+    monkeypatch.setattr(transport, "ProjectsApiClient", lambda *args, **kwargs: pytest.fail("No direct 1C route"))
+    assert server.describe_object(source, count_only=True, base_id=BASE) == {"object": source, "sourceCount": count}
+    assert server.describe_object(source, base_id=BASE) == [{"name": "Код", "type": "String"}]
+    assert expected == []
+
+
+@pytest.mark.parametrize(("capabilities", "value", "expected"), [
+    ([], "0", "metadata_source_count"),
+    (["metadata_source_count"], 0, "exact row count"),
+    (["metadata_source_count"], "00", "exact row count"),
+    (["metadata_source_count"], "0", None),
+])
+def test_source_count_never_converts_missing_or_noncanonical_values_to_zero(monkeypatch, capabilities, value, expected):
+    from extractor1c import mcp_server as server
+    from extractor1c.infrastructure.settings import ApiSettings
+    from extractor1c.infrastructure.targets import Target
+    from mcp.server.fastmcp.exceptions import ToolError
+
+    monkeypatch.setattr(server.runtime, "resolve_target", lambda *args: Target(ApiSettings(_env_file=None), "direct", "identity"))
+    source = "Документ.ЗаказКлиента.Товары"
+    count = {"value": value, "exact": True, "scope": "readable_source_rows"}
+    called = []
+
+    def call(route, payload):
+        called.append((route, payload))
+        if route == "service/readiness":
+            return {"methodsVersion": "3.3.6", "capabilities": capabilities}
+        return {"object": source, "sourceCount": count}
+
+    monkeypatch.setattr(server.runtime, "call_api", call)
+    if expected:
+        with pytest.raises(ToolError, match=expected):
+            server.describe_object(source, count_only=True, base_id="direct")
+    else:
+        assert server.describe_object(source, count_only=True, base_id="direct")["sourceCount"]["value"] == "0"
+    assert called == ([("service/readiness", {})] + (
+        [("metadata/describe", {"object": source, "countOnly": True})] if capabilities else []
+    ))
+
+
 def test_preview_is_a_dcc_task_with_no_direct_1c_request(tmp_path, monkeypatch):
     from extractor1c import mcp_server as server
     from extractor1c.infrastructure import targets as transport
@@ -142,8 +223,14 @@ def test_preview_is_a_dcc_task_with_no_direct_1c_request(tmp_path, monkeypatch):
             if method == "POST":
                 body = kwargs["json"]
                 identity, route = body["operation_id"], body["method"]
-                result = ([{"name": "sink", "type": "PostgreSQL"}] if route == "connections/list"
-                          else {"projectName": "Test", "fields": []})
+                if route == "connections/list":
+                    result = [{"name": "sink", "type": "PostgreSQL"}]
+                elif route == "service/readiness":
+                    result = {"methodsVersion": "3.3.5", "capabilities": []}
+                else:
+                    assert body["payload"]["includeGuids"] is False
+                    assert body["payload"]["includeMetadataTypes"] is True
+                    result = {"projectName": "Test", "fields": []}
                 operations[identity] = {"operation_id": identity, "task_id": identity, "method": route,
                     "status": "completed", "result_ready": True, "http_status": 200, "result": result}
                 return Response({"data": {"operation_id": identity, "task_id": identity, "status": "queued"}})
@@ -151,12 +238,20 @@ def test_preview_is_a_dcc_task_with_no_direct_1c_request(tmp_path, monkeypatch):
 
     monkeypatch.setattr(transport.requests, "Session", RelaySession)
     monkeypatch.setattr(transport, "ProjectsApiClient", lambda *args, **kwargs: pytest.fail("No direct 1C route"))
-    definition = ProjectDefinition(object="Справочник.Валюты", projectName="Test", tableName="currencies", segmentation=[])
+    definition = ProjectDefinition(object="Справочник.Валюты", projectName="Test", tableName="currencies",
+                                   segmentation=[], includeGuids=False)
     result = server.preview_project(definition, metadata_snapshot_id=SNAPSHOT, base_id=BASE)
     assert result["approved"] is True
     plan = store.get_plan(result["planId"])
     assert plan.preview["metadataEvidence"]["snapshotId"] == SNAPSHOT
     assert "metadataEvidence" not in plan.payload
     assert "snapshot_id" not in plan.payload
-    assert [item["method"] for item in operations.values()] == ["connections/list", "projects/preview"]
+    assert plan.payload["includeGuids"] is False
+    assert plan.payload["includeMetadataTypes"] is True
     assert server.get_project_plan(result["planId"], base_id=BASE)["metadataEvidence"]["snapshotId"] == SNAPSHOT
+    operation_id = str(uuid4())
+    assert server.create_project(plan_id=plan.plan_id, operation_id=operation_id, base_id=BASE)["replayed"] is False
+    assert server.create_project(plan_id=plan.plan_id, operation_id=operation_id, base_id=BASE)["replayed"] is True
+    assert [item["method"] for item in operations.values()] == [
+        "connections/list", "service/readiness", "projects/preview", "projects/create",
+    ]

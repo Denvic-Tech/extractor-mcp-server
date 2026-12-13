@@ -4,6 +4,7 @@
 Выбранная база и идентификатор операции живут в ``ContextVar``: каждый запрос
 и каждый рабочий поток видят только свои значения.
 """
+from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import lru_cache
 from hashlib import sha256
@@ -35,9 +36,33 @@ _direct_capability_keys = ExpiringKeys(ttl=60.0, capacity=256)
 _direct_capabilities = _direct_capability_keys.entries
 
 
+_local_settings: ContextVar[ApiSettings | None] = ContextVar("local_settings", default=None)
+
+
+@contextmanager
+def local_settings(env_file: Path, route: str | None):
+    """На время команды CLI привязать маршрут и пути к выбранной установке.
+
+    env_file задаёт расположение .env и каталог для относительных путей.
+    Явно выбранный route имеет приоритет над окружением и файлом. Отдельный
+    контекст позволяет вызывать CLI из Python без изменения окружения процесса.
+    """
+    overrides = {"transport": route} if route else {}
+    current = ApiSettings(_env_file=env_file, **overrides)
+    for name in ("bases_file", "operation_db", "ca_bundle", "client_cert", "client_key"):
+        value = getattr(current, name)
+        if value:
+            setattr(current, name, str(env_file.parent / Path(value).expanduser()))
+    token = _local_settings.set(current)
+    try:
+        yield
+    finally:
+        _local_settings.reset(token)
+
+
 def settings() -> ApiSettings:
-    """Настройки установки; читаются при каждом вызове, поэтому правка .env действует сразу."""
-    return ApiSettings(_env_file=config.ENV_FILE)
+    """Вернуть настройки текущей команды CLI или перечитать настройки MCP."""
+    return _local_settings.get() or ApiSettings(_env_file=config.ENV_FILE)
 
 
 def bases() -> list[dict]:
@@ -81,7 +106,12 @@ def _operation_store(path: str) -> OperationStore:
 
 
 def operation_store() -> OperationStore:
-    """Журнал операций выбранной базы и вызывающего клиента."""
+    """Выбрать журнал по адресу установки, маршруту, базе и пользователю.
+
+    CLI и stdio используют локальный контекст, а HTTP дополнительно разделяет
+    состояние по вызывающему клиенту. Одинаковый путь нужен для чтения плана
+    или результата операции из следующего процесса.
+    """
     path = Path(settings().operation_db).expanduser()
     if not path.is_absolute():
         # Anchor state to the installation config, independent of an AI

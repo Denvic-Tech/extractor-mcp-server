@@ -109,6 +109,8 @@ def test_extended_preview_preserves_exact_roles_in_plan_and_write(tmp_path):
     def backend(route, payload):
         if route == "connections/list":
             return [{"name": "demo"}]
+        if route == "service/readiness":
+            return {"capabilities": ["extractor_settings_full"]}
         assert route == "projects/preview"
         assert payload == expected
         return {"object": row.object, "table": row.tableName, "fields": [], "sourceSettings": {"extendedMode": True, "grouping": []}}

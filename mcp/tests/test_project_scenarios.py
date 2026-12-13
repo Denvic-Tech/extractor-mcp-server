@@ -8,7 +8,7 @@ from extractor1c.application.errors import ApplicationError, GatewayError
 from extractor1c.application.project_scenarios import read_scenario, scenario
 from extractor1c.domain.operations.errors import OperationStoreError
 from extractor1c.domain.projects.definition import ProjectDefinition
-from extractor1c.domain.projects.changes import ProjectUpdate
+from extractor1c.domain.projects.changes import ProjectRowChange, ProjectUpdate
 from extractor1c.domain.projects.scenario import ScenarioInput
 from extractor1c.infrastructure.operation_store import OperationStore
 
@@ -28,6 +28,10 @@ class Context:
         self.calls.append((route, deepcopy(body)))
         if route == "connections/list":
             return [{"name": "pg", "type": "postgresql"}]
+        if route == "service/readiness":
+            return {"methodsVersion": "3.3.6", "capabilities": ["extractor_settings_full"]}
+        if route == "projects/verify":
+            return {"connectionName": "pg"}
         if route == "metadata/describe":
             return [{"name": "Code", "type": "String", "metadataTargets": []}]
         if route == "projects/preview":
@@ -40,6 +44,21 @@ class Context:
         if route == "projects/export/status":
             return {"status": "succeeded", "taskId": body["taskId"]}
         pytest.fail("Scenario must not perform business writes: " + route)
+
+
+class DccContext(Context):
+    transport = "dcc"
+
+    def __init__(self, path):
+        super().__init__(path)
+        self.snapshot_reads = []
+
+    def read_snapshot(self, resource, snapshot_id, *, params):
+        self.snapshot_reads.append((resource, params["object"]))
+        return {"items": [
+            {"name": "Период", "type": "Date"},
+            {"name": "Регистратор", "type": "DocumentRef", "metadataTargets": ["Документ.Поступление"]},
+        ]}
 
 
 def choose(ctx, response, choice):
@@ -70,6 +89,99 @@ def to_write(ctx, **decisions):
     current = choose(ctx, current, "all_fields")
     assert current["stage"] == "approve"
     return choose(ctx, current, "approve")
+
+
+def choice_id(response, label):
+    return next(choice["id"] for choice in response["choices"] if choice["label"] == label)
+
+
+@pytest.mark.parametrize(("regular_field", "regular_segment", "batch_size"), [
+    ("Период", "День", 0),
+    ("Регистратор", "По значению", 500),
+])
+def test_dcc_scenario_previews_and_saves_separate_segment_roles(tmp_path, regular_field, regular_segment, batch_size):
+    path = tmp_path / "ops.sqlite"
+    ctx = DccContext(path)
+    definition = ProjectDefinition(projectName="P", object="РегистрНакопления.СебестоимостьТоваров",
+                                   tableName="cost", segmentation=[], selectedFields=[])
+    current = scenario(ctx, ScenarioInput(selectSegments=True), definition)
+    assert current["stage"] == "segments"
+    regular = choice_id(current, f"{regular_field}: {regular_segment}")
+    current = choose(ctx, current, regular)
+    assert current["stage"] == "initialization_segment"
+    assert ctx.calls == []
+    assert ctx.snapshot_reads == [("fields", definition.object)]
+
+    restored = DccContext(path)
+    assert read_scenario(restored, current["scenarioId"]) == current
+    with pytest.raises(ApplicationError, match="compatible choices"):
+        choose(restored, current, regular)
+    current = choose(restored, current, choice_id(current, "Период: Месяц"))
+    assert current["stage"] == "approve"
+    assert restored.snapshot_reads == []
+    invitation = choose(restored, current, "approve")
+    assert invitation["nextCall"]["tool"] == "create_project"
+    plan = restored.operations.get_plan(invitation["nextCall"]["arguments"]["plan_id"])
+    expected = [
+        {"field": regular_field, "segment": regular_segment, "regular": True, "initialization": False, "extended": False},
+        {"field": "Период", "segment": "Месяц", "regular": False, "initialization": True, "extended": False},
+    ]
+    (native_payload,) = [body for route, body in restored.calls if route == "projects/preview"]
+    assert native_payload["segmentation"] == plan.payload["segmentation"] == expected
+    assert native_payload["maxItemsPerBatch"] == batch_size
+    assert "segment" not in native_payload and "segmentField" not in native_payload
+
+
+def test_same_segment_uses_one_grouping_and_keeps_the_explicit_batch_size(tmp_path):
+    ctx = DccContext(tmp_path / "ops.sqlite")
+    definition = ProjectDefinition(projectName="P", object="РегистрСведений.Цены", tableName="prices",
+                                   segmentation=[], selectedFields=[], maxItemsPerBatch=200)
+    current = scenario(ctx, ScenarioInput(selectSegments=True), definition)
+    current = choose(ctx, current, choice_id(current, "Регистратор: По значению"))
+    assert all(choice["label"] != "Регистратор: По значению" for choice in current["choices"])
+    current = choose(ctx, current, "same_as_regular")
+    assert current["stage"] == "approve"
+    (native_payload,) = [body for route, body in ctx.calls if route == "projects/preview"]
+    assert native_payload["segmentation"] == [
+        {"field": "Регистратор", "segment": "По значению", "regular": True, "initialization": True, "extended": False},
+    ]
+    assert native_payload["maxItemsPerBatch"] == 200
+
+
+def test_segment_selection_updates_only_the_selected_row_definition(tmp_path):
+    ctx = DccContext(tmp_path / "ops.sqlite")
+    definition = ProjectDefinition(projectName="P", object="РегистрСведений.Цены", tableName="prices",
+                                   segmentation=[], selectedFields=["Price"], maxItemsPerBatch=300)
+    update = ProjectRowChange(projectName="P", currentTableName="prices", expectedState="native-state",
+                              definition=definition)
+    current = scenario(ctx, ScenarioInput(selectSegments=True), update)
+    current = choose(ctx, current, choice_id(current, "Период: День"))
+    current = choose(ctx, current, choice_id(current, "Регистратор: По значению"))
+    invitation = choose(ctx, current, "approve")
+    assert invitation["nextCall"]["tool"] == "update_project"
+    (native_payload,) = [body for route, body in ctx.calls if route == "projects/preview"]
+    assert native_payload["currentTableName"] == "prices"
+    assert native_payload["expectedState"] == "native-state"
+    assert native_payload["definition"]["segmentation"] == [
+        {"field": "Период", "segment": "День", "regular": True, "initialization": False, "extended": False},
+        {"field": "Регистратор", "segment": "По значению", "regular": False, "initialization": True, "extended": False},
+    ]
+    assert native_payload["definition"]["selectedFields"] == ["Price"]
+    assert native_payload["definition"]["maxItemsPerBatch"] == 300
+
+
+def test_segment_selection_preserves_a_saved_legacy_choice(tmp_path):
+    ctx = Context(tmp_path / "ops.sqlite")
+    response = start(ctx)
+    state = ctx.operations.get_scenario(response["scenarioId"])
+    state.pop("useMetadataBatchSize")
+    group = {"field": "Code", "segment": "По значению", "regular": True, "initialization": True, "extended": False}
+    state["options"] = [{"id": "segment:2", "label": "Code: По значению", "value": {"segmentation": [group]}}]
+    saved = ctx.operations.save_scenario(state, state["revision"])
+    result = choose(ctx, saved, "segment:2")
+    assert result["stage"] == "fields"
+    (native_payload,) = [body for route, body in ctx.calls if route == "projects/preview"]
+    assert native_payload["segmentation"] == [group]
 
 
 def test_saved_scenario_restores_the_same_write_after_restart(tmp_path):
