@@ -13,7 +13,7 @@ description: Создавать, читать, проверять и обнов�
 В CLI используй `extractor1c ИМЯ --json` и те же имена операций.
 Выполни `extractor1c list_skills --json`, затем читай поле `content`
 через `extractor1c get_skill --skill-id extractor1c --document ПУТЬ --json`.
-Для проектов прочитай `references/10-mcp-projects.md`.
+Для проектов, включая Kafka, см. `references/10-mcp-projects.md`.
 Вложенные аргументы передавай как JSON через `--input -`.
 Сохраняй `--base-id` и выбранный `--route web` или `--route dcc`.
 

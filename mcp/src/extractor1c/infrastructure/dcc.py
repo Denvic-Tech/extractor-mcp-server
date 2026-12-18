@@ -11,6 +11,8 @@ from uuid import UUID, uuid4
 import requests
 
 from ..domain.epa.contract import validate_request
+from ..domain.identifiers import is_version
+from ..domain.projects.payloads import uses_kafka_schema
 from ..domain.epa.errors import DccOperationPending, ProjectsApiError
 from ..domain.epa.relay import operation_result, relay_result
 
@@ -175,6 +177,11 @@ class DccClient:
     def call(self, base_id, route, body, operation_id=None,
              on_accepted: Callable[[str, str, str], None] | None = None):
         payload = validate_request(route, body)
+        if payload.get("includeKafkaSchemas") or uses_kafka_schema(payload):
+            info = self._request("GET", "/")
+            version = info.get("version") if isinstance(info, dict) else None
+            if not is_version(version) or tuple(map(int, version.split("."))) < (2, 1, 2):
+                raise ProjectsApiError(422, "Kafka row settings require DCC 2.1.2 or later with kafkaSchemas support")
         operation_id = str(UUID(operation_id)) if operation_id else str(uuid4())
         path = self._path(base_id, operation_id).rsplit("/", 1)[0]
         headers = {**self._headers(), "Idempotency-Key": operation_id}

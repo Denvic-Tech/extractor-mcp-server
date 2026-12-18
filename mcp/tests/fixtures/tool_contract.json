@@ -360,11 +360,12 @@
         "idempotentHint": true,
         "readOnlyHint": true
       },
-      "description": "Read projects visible through the 1C API.",
+      "description": "List visible projects, optionally with per-row Kafka settings and row identifiers.",
       "forbidsUnknown": false,
       "parameters": [
         "base_id",
-        "expected_transport"
+        "expected_transport",
+        "include_kafka_schemas"
       ],
       "required": []
     },

@@ -44,7 +44,7 @@
 | [`list_metadata`](commands/metadata.md#list_metadata) | Получить полный каталог объектов | Чтение или проверка |
 | [`get_metadata_snapshot`](commands/metadata.md#get_metadata_snapshot) | Зафиксировать снимок DCC | Чтение или проверка |
 | [`analyze_reference_graph`](commands/metadata.md#analyze_reference_graph) | Раскрыть связанные объекты | Чтение или проверка |
-| [`list_projects`](commands/projects.md#list_projects) | Найти существующую выгрузку | Чтение или проверка |
+| [`list_projects`](commands/projects.md#list_projects) | Найти выгрузку и при необходимости [получить настройки Kafka](commands/projects.md#kafka-project) | Чтение или проверка |
 | [`verify_project_summary`](commands/projects.md#verify_project_summary) | Сверить сохранённое состояние | Чтение или проверка |
 | [`verify_project`](commands/projects.md#verify_project) | Прочитать параметры проекта | Чтение или проверка |
 | [`preview_project`](commands/projects.md#preview_project) | Подготовить проект или изменение строки | Чтение или проверка |
@@ -142,6 +142,28 @@ MCP исключает `ПользовательскиеДанные` из от�
 
 [Примеры изменений сохранённых полей](../../mcp/skills/extractor1c/references/10-mcp-projects.md#изменение-сохранённых-полей)
 · [Смена таблицы назначения](../../mcp/skills/extractor1c/references/10-mcp-projects.md#смена-таблицы-назначения-сохранённой-строки).
+
+### Имена таблиц и колонок
+
+В `tableName`, `currentTableName`, `columnNames`, `guidColumnNames` и
+`fieldChanges[].target` можно использовать буквы разных алфавитов, цифры,
+подчёркивания, точки, внутренние пробелы и дефисы. Предел MCP составляет
+100 символов. СУБД может ограничивать длину в байтах. Сохраняйте регистр
+и передавайте имя без SQL-кавычек. Исключите пустые части между точками,
+пробелы и дефисы на краях частей и двойной дефис.
+
+Например, для добавления поля в `fieldChanges` передайте
+`{"source":"КодПоОКАТО","target":"КодПоОКАТО","add":true}`. Если поле уже
+есть в сопоставлении и исключено из выгрузки, передайте
+`{"source":"КодПоОКАТО","noExport":false}`.
+
+Подпись `ext_dwh.Организации` в проверке может содержать имя базы. Если имя
+таблицы в строке равно `Организации`, схема строки пуста, а в подключении
+PostgreSQL задана схема `ext_b`, физический адрес будет `"ext_b"."Организации"`.
+Сверьте его через `inspect_project_receiver` с `project_guid` из `projectRef`
+и `checks` со значением `["schema"]`. Используйте возвращённый числовой
+`rowIdentifier`, если проверка однострочного проекта не вернула идентификатор.
+Не добавляйте схему в `tableName`. Точка входит в буквальное имя таблицы.
 
 ## Выполнение операций
 

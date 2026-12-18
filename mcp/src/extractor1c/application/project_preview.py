@@ -6,25 +6,24 @@
 разделён на три ветви: сопоставление полей, настройки строки и изменения,
 которым нужен приёмник.
 """
-import re
 from typing import Any
 from uuid import uuid4
 
 from ..domain.epa.capabilities import PublishedEpa
-from ..domain.identifiers import TABLE_NAME_PATTERN, is_uuid
+from ..domain.identifiers import is_uuid, valid_receiver_name
 from ..domain.projects.changes import (
     ProjectFieldMappingChange, ProjectPreview, ProjectReceiverRepair, ProjectRowChange, ProjectRowSettingsChange,
-    ProjectUpdate, ProjectReceiverChange, ProjectPartitionChange,
+    ProjectUpdate, ProjectReceiverChange, ProjectPartitionChange, ProjectKafkaChange,
 )
-from ..domain.projects.definition import GroupProjectDefinition, ProjectDefinition, RowSettings
+from ..domain.projects.definition import KAFKA_KEYS, GroupProjectDefinition, ProjectDefinition, RowSettings
 from ..domain.projects.naming import name_from_metadata
 from ..domain.projects.payloads import (
     matches_field_mapping_row, project_definition_rows, uses_column_names, uses_dotted_field_addition,
-    uses_iceberg_receiver, uses_project_creation_defaults, uses_query_source,
+    uses_iceberg_receiver, uses_kafka_schema, uses_project_creation_defaults, uses_query_source,
     uses_s3_partitions,
 )
 from ..domain.projects.summaries import preview_summary
-from .capabilities import project_settings_payload, require_capabilities
+from .capabilities import project_settings_payload, require_capabilities, require_kafka_schemas
 from .connections import resolve_project_connection
 from .errors import ApplicationError, GatewayError
 from .extractor_settings import NAMING_MODE_KEY, read_settings
@@ -36,6 +35,10 @@ def preview_project_definition(ctx: AppContext, definition: ProjectPreview,
                                metadata_snapshot_id: str | None = None) -> Any:
     """Resolve receiver and store the exact approved native preview input once."""
     raw_payload = definition.model_dump(exclude_none=True)
+    if uses_kafka_schema(raw_payload):
+        require_kafka_schemas(ctx.call)
+        if isinstance(definition, ProjectKafkaChange):
+            return _preview_kafka_change(ctx, raw_payload)
     if uses_iceberg_receiver(raw_payload):
         require_capabilities(ctx.call, "iceberg_projects")
     if isinstance(definition, ProjectReceiverChange):
@@ -102,6 +105,26 @@ def preview_project_definition(ctx: AppContext, definition: ProjectPreview,
     if isinstance(definition, ProjectRowSettingsChange):
         return _preview_row_settings(ctx, definition, raw_payload)
     return _preview_with_receiver(ctx, definition, raw_payload, rows, uses_row_settings, metadata_snapshot_id, epa)
+
+
+def _preview_kafka_change(ctx: AppContext, payload: dict[str, Any]) -> dict[str, Any]:
+    preview = ctx.call("projects/preview", _resolve(ctx, payload))
+    if not isinstance(preview, dict):
+        raise ApplicationError("Invalid Kafka preview")
+    summary = preview_summary(preview)
+    if (preview.get("stateMatches") is not True or preview.get("conflict") is not False
+            or preview.get("approved") is not True or preview.get("blockers")):
+        summary["approved"] = False
+        return {"approved": False, "action": "update", "summary": summary, "planId": None}
+    changes = preview.get("changes")
+    if (preview.get("projectName") != payload["projectName"]
+            or str(preview.get("rowIdentifier")) != str(payload["rowIdentifier"])
+            or not isinstance(changes, dict)
+            or any(changes.get(key) != payload[key] for key in KAFKA_KEYS.intersection(payload))):
+        raise ApplicationError("Kafka row identity or settings did not match; no plan was created")
+    plan = ctx.operations.create_plan("update", payload, preview, ctx.plan_ttl_seconds)
+    return {"approved": True, "action": "update", "summary": summary,
+            "planId": plan.plan_id, "expiresAt": plan.expires_at}
 
 
 def _preview_receiver_change(ctx: AppContext, payload: dict[str, Any]) -> dict[str, Any]:
@@ -234,7 +257,7 @@ def _preview_with_receiver(ctx: AppContext, definition: ProjectPreview, raw_payl
         suggested = ctx.call("projects/preview", _resolve(ctx, probe))
         storage_name = suggested.get("nativeStorageName") if isinstance(suggested, dict) else None
         if (not isinstance(storage_name, str) or len(storage_name) > 100
-                or not re.fullmatch(TABLE_NAME_PATTERN, storage_name)):
+                or not valid_receiver_name(storage_name)):
             raise ApplicationError("Native API did not return a valid storage table name; no plan was created")
         payload["tableName"] = storage_name
     resolved_payload = _resolve(ctx, payload)
@@ -251,7 +274,7 @@ def _preview_with_receiver(ctx: AppContext, definition: ProjectPreview, raw_payl
         table = preview.get("table") if isinstance(preview, dict) else None
         if storage_name is not None and table != storage_name:
             raise ApplicationError("Native preview returned a different storage table name; no plan was created")
-        if not isinstance(table, str) or len(table) > 100 or not re.fullmatch(TABLE_NAME_PATTERN, table):
+        if not isinstance(table, str) or len(table) > 100 or not valid_receiver_name(table):
             raise ApplicationError("Native API did not return a valid storage table name; no plan was created")
         payload["tableName"] = table
         rows[0]["tableName"] = table
@@ -260,6 +283,17 @@ def _preview_with_receiver(ctx: AppContext, definition: ProjectPreview, raw_payl
                    or preview.get("textColumns") != definition.textColumns
                    or preview.get("table") != definition.currentTableName):
         raise ApplicationError("Invalid receiver repair preview; no plan was created")
+    for row in rows:
+        requested = KAFKA_KEYS.intersection(row)
+        if not requested:
+            continue
+        candidates = preview.get("rows", [preview]) if isinstance(preview, dict) else []
+        if not isinstance(candidates, list) or preview.get("blockers"):
+            raise ApplicationError("Invalid or blocked Kafka preview; no plan was created")
+        matches = [item for item in candidates if isinstance(item, dict)
+                   and (item.get("table") or item.get("tableName")) == row.get("tableName")]
+        if len(matches) != 1 or any(matches[0].get(key) != row[key] for key in requested):
+            raise ApplicationError("Kafka preview did not confirm the requested settings; no plan was created")
     if uses_row_settings:
         _require_row_settings_readback(preview, rows)
     if metadata_evidence is not None:

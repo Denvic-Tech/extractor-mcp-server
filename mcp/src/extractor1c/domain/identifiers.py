@@ -5,6 +5,9 @@
 в ``re.fullmatch``.
 """
 import re
+from typing import Annotated
+
+from pydantic import AfterValidator, Field
 
 NAME = r"[A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё_0-9]*"
 BOUNDED_NAME = r"[A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё_0-9]{0,99}"
@@ -18,7 +21,24 @@ OBJECT_NAME_PATTERN = "^" + NAME + r"(?:\." + NAME + r"){1,2}$"
 OBJECT_PATH_PATTERN = "^" + NAME + r"(?:\." + NAME + r")+$"
 FIELD_PATH_PATTERN = "^" + FIELD_PATH + "$"
 TABLE_NAME_PATTERN = r"^[A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё0-9_.-]*$"
-COLUMN_NAME_PATTERN = TABLE_NAME_PATTERN
+
+
+def valid_receiver_name(value: str) -> bool:
+    return len(value) <= 100 and "--" not in value and all(
+        part and part == part.strip(" -") and all(c.isalnum() or c in "_ -" for c in part)
+        for part in value.split(".")
+    )
+
+
+def _receiver_name(value: str) -> str:
+    if not valid_receiver_name(value):
+        raise ValueError("Invalid physical receiver name")
+    return value
+
+
+PhysicalName = Annotated[str, Field(min_length=1, max_length=100), AfterValidator(_receiver_name)]
+
+
 UUID_PATTERN = "^" + UUID + "$"
 
 

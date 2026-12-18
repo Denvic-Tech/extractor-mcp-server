@@ -2,6 +2,7 @@
 from copy import deepcopy
 from typing import Any
 
+from .definition import KAFKA_KEYS
 from .iceberg import ICEBERG_FIELDS
 
 
@@ -91,3 +92,7 @@ def matches_field_mapping_row(payload: dict[str, object], response: dict[str, ob
     if "rowIdentifier" in payload:
         return str(response.get("rowIdentifier")) == str(payload["rowIdentifier"])
     return response.get("currentTableName") == payload["currentTableName"]
+
+
+def uses_kafka_schema(payload: dict[str, Any]) -> bool:
+    return any(KAFKA_KEYS.intersection(row) for row in project_definition_rows(payload))

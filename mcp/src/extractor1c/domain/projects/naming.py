@@ -1,7 +1,7 @@
 """Именование приёмника по настройкам Экстрактора для объектного источника."""
 import re
 
-from ..identifiers import TABLE_NAME_PATTERN
+from ..identifiers import valid_receiver_name
 
 
 # Названия видов объектов и правила транслитерации из Экстрактора.
@@ -57,7 +57,7 @@ def name_from_metadata(object_path: str, settings: dict) -> str:
     if transliterate:
         name = name.translate(_TRANSLIT_TABLE)
     name = _setting(settings, "ПрефиксОбъектов") + name + _setting(settings, "ПостфиксОбъектов")
-    if len(name) > 100 or not re.fullmatch(TABLE_NAME_PATTERN, name):
+    if len(name) > 100 or not valid_receiver_name(name):
         raise ValueError("Extractor settings produced an invalid receiver name; specify tableName")
     return name
 

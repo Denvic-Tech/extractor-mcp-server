@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "extractor-build-manager"
-version = "3.3.16"
+version = "3.4.3"
 description = "MCP server and standalone CLI for configuring, running and verifying Extractor 1C exports via HTTP or DCC"
 readme = "README.md"
 requires-python = ">=3.11"

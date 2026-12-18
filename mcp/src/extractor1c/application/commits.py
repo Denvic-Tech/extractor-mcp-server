@@ -22,10 +22,10 @@ from ..domain.projects.connections import bind_project_connection
 from ..domain.projects.definition import GroupProjectDefinition, ProjectDefinition
 from ..domain.projects.payloads import (
     missing_project_setting_flags, project_definition_rows, uses_column_names, uses_dotted_field_addition,
-    uses_iceberg_receiver, uses_project_creation_defaults, uses_query_source,
+    uses_iceberg_receiver, uses_kafka_schema, uses_project_creation_defaults, uses_query_source,
     uses_s3_partitions,
 )
-from .capabilities import project_settings_payload, require_capabilities
+from .capabilities import project_settings_payload, require_capabilities, require_kafka_schemas
 from .errors import ApplicationError, GatewayError, LicenseRejected
 from .ports import AppContext
 from .responses import project_response
@@ -63,6 +63,8 @@ def write_project(ctx: AppContext, action: Action, plan_id: str | None, operatio
         payload = {**request.model_dump(exclude_none=True), "directSql": True}
         if uses_project_creation_defaults(payload) and ctx.transport == "dcc":
             raise ValueError("Omit inheritExtractorSettings for DCC direct writes; the Extractor applies its defaults")
+        if uses_kafka_schema(payload):
+            raise ValueError("Kafka changes require preview_project and plan_id")
         if uses_s3_partitions(payload):
             raise ValueError("S3 CSV partitions require preview_project and plan_id")
         if isinstance(request, (GroupProjectDefinition, ProjectRowsAppend)):
@@ -101,6 +103,12 @@ def commit(ctx: AppContext, plan_id: str | None, operation_id: str, action: Acti
                 "replayed": True, "result": project_response(ctx, replay, plan.payload.get("projectName", ""))}
     if action == "update" and "dccRowSchema" in plan.payload:
         return apply_schema(ctx, plan, operation_id)
+    if uses_kafka_schema(plan.payload):
+        try:
+            require_kafka_schemas(ctx.call)
+        except Exception:
+            store.reject(operation_id, {"code": "KAFKA_SCHEMAS_UNAVAILABLE", "writeApplied": False})
+            raise
     epa = None
     if direct_payload is not None and _must_confirm_direct_capabilities(ctx, direct_payload):
         # Replay above is entirely local, including when 1C is offline. Only a

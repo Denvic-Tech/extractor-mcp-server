@@ -9,8 +9,8 @@ from pydantic import (
 )
 
 from ..identifiers import (
-    BOUNDED_NAME, COLUMN_NAME_PATTERN, FIELD_PATH, FIELD_PATH_PATTERN, NAME, NAME_PATTERN, OBJECT_NAME_PATTERN,
-    QUALIFIED_NAME_PATTERN, TABLE_NAME_PATTERN, UUID, has_control_characters,
+    BOUNDED_NAME, FIELD_PATH, FIELD_PATH_PATTERN, NAME, NAME_PATTERN, OBJECT_NAME_PATTERN,
+    QUALIFIED_NAME_PATTERN, PhysicalName, UUID, has_control_characters, valid_receiver_name,
 )
 from ..metadata.requests import ObjectRequest
 from ..requests import StrictRequest
@@ -136,12 +136,32 @@ class QueryParameter(StrictRequest):
         return self
 
 
-class ProjectDefinition(ObjectRequest, ProjectName, ProjectConnection, IcebergReceiverSettings, S3RowSettings):
+class KafkaRowOptions(StrictRequest):
+    """Настройки значения Kafka принадлежат конкретной строке."""
+    valueSubject: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$")
+    valueSchemaType: Literal["AVRO", "JSON", "NONE"] | None = None
+    valueSubjectCompatibility: Literal[
+        "NONE", "BACKWARD", "BACKWARD_TRANSITIVE", "FORWARD", "FORWARD_TRANSITIVE",
+        "FULL", "FULL_TRANSITIVE",
+    ] | None = None
+
+    @model_validator(mode="after")
+    def no_null_kafka_properties(self):
+        for key in KAFKA_KEYS & self.model_fields_set:
+            if getattr(self, key) is None:
+                raise ValueError(f"Omit unchanged Kafka field {key} instead of null")
+        return self
+
+
+KAFKA_KEYS = frozenset(KafkaRowOptions.model_fields)
+
+
+class ProjectDefinition(ObjectRequest, ProjectName, ProjectConnection, IcebergReceiverSettings, S3RowSettings, KafkaRowOptions):
     # У полного Query нет обязательного объекта привязки. Для объектного источника
     # и Query с сегментацией непустой object проверяется ниже.
     object: str = Field(default="", pattern=OBJECT_NAME_PATTERN, max_length=512)
-    tableName: str | None = Field(
-        default=None, pattern=TABLE_NAME_PATTERN, max_length=100,
+    tableName: PhysicalName | None = Field(
+        default=None,
         description="Physical receiver name. Omit in a single-object preview to use the Extractor naming settings.",
     )
     segment: Literal["", "День", "Месяц", "Первые две буквы", "По значению"] = ""
@@ -234,7 +254,7 @@ class ProjectDefinition(ObjectRequest, ProjectName, ProjectConnection, IcebergRe
         if self.queryText is not None and not self.object:
             payload.pop("object", None)
         for key in ("tableName", "queryText", "queryParameterNames", "queryParameters", "includeGuids",
-                    "includeMetadataTypes", "inheritExtractorSettings"):
+                    "includeMetadataTypes", "inheritExtractorSettings", *KAFKA_KEYS):
             if getattr(self, key) is None:
                 payload.pop(key, None)
         # Старые EPA используют закрытую схему: новый пустой ключ им не отправляем.
@@ -268,7 +288,7 @@ class ProjectDefinition(ObjectRequest, ProjectName, ProjectConnection, IcebergRe
                                            or len(set(self.includeExcludedFields)) != len(self.includeExcludedFields)):
             raise ValueError("includeExcludedFields requires inherited settings and unique explicitly selected fields")
         if len(self.guidColumnNames) > 200 or any(
-            not re.fullmatch(field_path, source) or len(target) > 100 or not re.fullmatch(COLUMN_NAME_PATTERN, target)
+            not re.fullmatch(field_path, source) or not valid_receiver_name(target)
             for source, target in self.guidColumnNames.items()
         ):
             raise ValueError("Invalid GUID column mapping")
@@ -276,7 +296,7 @@ class ProjectDefinition(ObjectRequest, ProjectName, ProjectConnection, IcebergRe
             raise ValueError("Duplicate GUID column names")
         if len(self.columnNames) > 500 or any(
             len(source) > 512 or not re.fullmatch(field_path, source)
-            or len(target) > 100 or not re.fullmatch(COLUMN_NAME_PATTERN, target)
+            or not valid_receiver_name(target)
             for source, target in self.columnNames.items()
         ):
             raise ValueError("Invalid column mapping")

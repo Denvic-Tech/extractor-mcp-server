@@ -3,6 +3,8 @@
 [Все команды](../mcp-methods.md) · [Сценарии применения](../use-cases.md)
 
 - [Найти существующую выгрузку](#list_projects)
+- [Настроить схему Kafka для строки проекта 1С](#kafka-project)
+- [Изменить строку шаблона DCC](#kafka-schema)
 - [Сверить сохранённое состояние](#verify_project_summary)
 - [Прочитать параметры проекта](#verify_project)
 - [Подготовить проект или изменение строки](#preview_project)
@@ -22,6 +24,7 @@
 | MCP и JSON | CLI | Тип | Требование или значение по умолчанию | Назначение |
 | --- | --- | --- | --- | --- |
 | `base_id` | `--base-id` | строка | по ситуации | Значение `baseId` из `list_bases`. Укажите явно, если доступно несколько баз и нет базы по умолчанию. |
+| `include_kafka_schemas` | `--include-kafka-schemas` | логический | `false` | Включить настройки Kafka по строкам. Без флага возвращаются только имена проектов. |
 
 **MCP**
 
@@ -243,6 +246,53 @@ extractor1c update_project --base-id erp --plan-id 35e23f81-5ab0-4514-a4a1-e013e
 ```
 
 Проверьте `result.verification` и новый `stateToken` в результате. При расхождениях прочитайте проект и проверьте схему приёмника. [Изменение SQL-выгрузки](../mcp-methods.md#изменение-сохранённой-sql-выгрузки).
+
+<a id="kafka-project"></a>
+
+## Настройки Kafka в проекте 1С
+
+Выберите базу и проверьте [совместимость](../mcp-server.md). При создании проекта
+укажите настройки в `definition` для единственной строки или в каждом нужном
+элементе `rows`. В JSON-шаблоне MCP сохраните `schemaVersion` равным `1`.
+
+| Параметр строки | Назначение |
+| --- | --- |
+| `valueSubject` | Имя субъекта значения в Schema Registry, например `orders-value` |
+| `valueSchemaType` | Тип схемы `AVRO`, `JSON` или `NONE` |
+| `valueSubjectCompatibility` | Режим `NONE`, `BACKWARD`, `FORWARD`, `FULL` или один из трёх последних с суффиксом `_TRANSITIVE` |
+
+Чтобы прочитать настройки через MCP, вызовите `list_projects` с аргументами
+`{"base_id":"erp","include_kafka_schemas":true}`. Через CLI выполните команду
+
+```powershell
+extractor1c list_projects --base-id erp --include-kafka-schemas --json
+```
+
+Для изменения существующей строки вызовите `verify_project_summary`.
+Возьмите `stateToken` и числовой `rowIdentifier` из ответа, даже если строка
+одна. Передайте их в `preview_project`. Пример меняет только субъект.
+
+```json
+{
+  "base_id": "erp",
+  "definition": {
+    "projectName": "Заказы",
+    "expectedState": "<stateToken>",
+    "rowIdentifier": 7,
+    "valueSubject": "orders-value"
+  }
+}
+```
+
+Сверьте строку и настройки в плане. Если `approved` равно `true`, вызовите
+`update_project` с полученным `plan_id` и новым `operation_id`. При конфликте
+обновите состояние и подготовьте план заново. Пропущенные параметры сохраняются.
+Не передавайте `null`, `directSql` или `fieldChanges` в этом изменении.
+
+Повторно прочитайте проект. Проверяйте существование топика и регистрацию
+субъекта в целевом SR по отдельности. При импорте шаблона 1С для существующего
+топика с отсутствующим субъектом проверьте появление схемы до выгрузки.
+Если схема подготовлена заранее, сверьте её ID и версию до и после импорта.
 
 <a id="kafka-schema"></a>
 

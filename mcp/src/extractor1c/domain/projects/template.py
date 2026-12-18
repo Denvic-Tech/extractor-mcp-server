@@ -3,18 +3,18 @@ from typing import Literal
 
 from pydantic import Field, StrictBool, StrictInt, model_serializer, model_validator
 
-from ..identifiers import OBJECT_NAME_PATTERN, TABLE_NAME_PATTERN
+from ..identifiers import OBJECT_NAME_PATTERN, PhysicalName
 from ..requests import StrictRequest
-from .definition import ProjectConnection, ProjectDefinition, ProjectName, Segmentation
+from .definition import KAFKA_KEYS, KafkaRowOptions, ProjectConnection, ProjectDefinition, ProjectName, Segmentation
 from .iceberg import IcebergReceiverSettings
 from .s3 import S3RowSettings
 
 
-class TemplateDefinition(ProjectName, ProjectConnection, IcebergReceiverSettings, S3RowSettings):
+class TemplateDefinition(ProjectName, ProjectConnection, IcebergReceiverSettings, S3RowSettings, KafkaRowOptions):
     """Native metadata source, including tabular sections and virtual tables."""
 
     object: str = Field(pattern=OBJECT_NAME_PATTERN, max_length=512)
-    tableName: str | None = Field(default=None, pattern=TABLE_NAME_PATTERN, max_length=100)
+    tableName: PhysicalName | None = None
     segmentation: list[Segmentation] = Field(max_length=500)
     periodicity: Literal["", "Час", "День", "Неделя", "Месяц", "Квартал", "Полугодие", "Период",
                          "Запись", "Регистратор", "Секунда", "Минута", "Декада", "Авто"] | None = None
@@ -29,6 +29,8 @@ class TemplateDefinition(ProjectName, ProjectConnection, IcebergReceiverSettings
     @model_serializer(mode="wrap")
     def api_payload(self, handler):
         payload = handler(self)
+        for key in KAFKA_KEYS - self.model_fields_set:
+            payload.pop(key, None)
         if "s3Partitions" not in self.model_fields_set:
             payload.pop("s3Partitions", None)
         return self._iceberg_payload(payload)
@@ -87,9 +89,10 @@ def project_template_schema() -> dict:
     }]
     definition["properties"]["selectedFields"]["uniqueItems"] = True
     # При отсутствии имени штатный режим не может быть отключен явно.
-    table_name = definition["properties"]["tableName"]
-    table_name.update(table_name.pop("anyOf")[0])
-    del table_name["default"]
+    for key in ("tableName", *sorted(KAFKA_KEYS)):
+        field = definition["properties"][key]
+        field.update(field.pop("anyOf")[0])
+        del field["default"]
     definition["anyOf"] = [
         {"required": ["tableName"]},
         {"properties": {"inheritExtractorSettings": {"not": {"const": False}}}},

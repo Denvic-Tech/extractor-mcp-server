@@ -10,6 +10,7 @@ from ..identifiers import is_version
 
 # Текст отказа для каждой возможности, без которой сценарий не начинается.
 CAPABILITY_REQUIRED = {
+    "kafka_schemas": "Kafka row settings require EPA 3.3.7 with kafka_schemas",
     **{name: f"Selected base and route require the {name} EPA capability" for name in (
         "s3_csv_connection_read", "s3_csv_connection_preview", "s3_csv_connection_write",
         "s3_csv_preview", "s3_csv_metadata", "s3_csv_partitions_preview", "s3_csv_partitions_write",

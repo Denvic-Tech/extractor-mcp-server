@@ -1,15 +1,30 @@
 """Изменения сохранённого проекта: свойства, строки, сопоставление полей, ремонт приёмника."""
-import re
 from typing import Literal
 
-from pydantic import Field, SerializerFunctionWrapHandler, StrictBool, model_serializer, model_validator
+from pydantic import Field, SerializerFunctionWrapHandler, StrictBool, StrictInt, model_serializer, model_validator
 
-from ..identifiers import COLUMN_NAME_PATTERN, FIELD_PATH_PATTERN, TABLE_NAME_PATTERN
+from ..identifiers import FIELD_PATH_PATTERN, PhysicalName, valid_receiver_name
 from ..requests import StrictRequest
 from .s3 import S3PartitionPatch
 from .definition import (
-    GroupProjectDefinition, ProjectConnection, ProjectDefinition, ProjectName, RowSettings, require_consistent_rows,
+    KAFKA_KEYS, KafkaRowOptions, GroupProjectDefinition, ProjectConnection, ProjectDefinition, ProjectName, RowSettings, require_consistent_rows,
 )
+
+
+class ProjectKafkaChange(ProjectName, KafkaRowOptions):
+    """Изменить одну строку по её сохранённому идентификатору."""
+    expectedState: str = Field(min_length=1, max_length=524288)
+    rowIdentifier: StrictInt = Field(ge=1, le=9999)
+
+    @model_validator(mode="after")
+    def require_options(self):
+        if not KAFKA_KEYS.intersection(self.model_fields_set):
+            raise ValueError("Specify a Kafka setting to change")
+        return self
+
+    @model_serializer(mode="wrap")
+    def omit_unchanged(self, handler: SerializerFunctionWrapHandler):
+        return {k: v for k, v in handler(self).items() if v is not None}
 
 
 class ProjectUpdate(ProjectName):
@@ -49,7 +64,7 @@ class ProjectRowChange(ProjectName):
     """
 
     expectedState: str = Field(min_length=1, max_length=524288)
-    currentTableName: str = Field(pattern=TABLE_NAME_PATTERN, max_length=100)
+    currentTableName: PhysicalName
     definition: ProjectDefinition
 
     @model_validator(mode="after")
@@ -71,14 +86,14 @@ class ProjectRowSettingsChange(ProjectName):
     """Patch saved row attributes without rebuilding mappings or receiver DDL."""
 
     expectedState: str = Field(min_length=1, max_length=524288)
-    currentTableName: str = Field(pattern=TABLE_NAME_PATTERN, max_length=100)
+    currentTableName: PhysicalName
     rowSettings: RowSettings
 
 
 class ReceiverChange(StrictRequest):
     """Select a different receiver; recreating an existing table destroys its data."""
 
-    tableName: str = Field(pattern=TABLE_NAME_PATTERN, max_length=100)
+    tableName: PhysicalName
     recreateExisting: StrictBool = False
     expectedTableExists: StrictBool | None = None
 
@@ -87,7 +102,7 @@ class ProjectReceiverChange(ProjectName):
     """Change only the saved row receiver, using a preview-bound operation."""
 
     expectedState: str = Field(min_length=1, max_length=524288)
-    currentTableName: str = Field(pattern=TABLE_NAME_PATTERN, max_length=100)
+    currentTableName: PhysicalName
     receiverChange: ReceiverChange
 
     @model_validator(mode="after")
@@ -102,7 +117,7 @@ class FieldMappingChange(StrictRequest):
 
     source: str = Field(min_length=1, max_length=512,
                         pattern=FIELD_PATH_PATTERN)
-    target: str | None = Field(default=None, pattern=COLUMN_NAME_PATTERN, max_length=100)
+    target: PhysicalName | None = None
     noExport: StrictBool | None = None
     add: Literal[True] | None = None
 
@@ -133,7 +148,7 @@ class ProjectFieldMappingChange(ProjectName):
     """Patch one saved row without rebuilding its source or mapping."""
 
     expectedState: str = Field(min_length=1, max_length=524288)
-    currentTableName: str | None = Field(default=None, pattern=TABLE_NAME_PATTERN, max_length=100)
+    currentTableName: PhysicalName | None = None
     rowIdentifier: int | None = Field(default=None, strict=True, gt=0)
     fieldChanges: list[FieldMappingChange] = Field(min_length=1, max_length=500)
 
@@ -162,7 +177,7 @@ class ProjectReceiverRepair(ProjectName):
     """Repair one absent MySQL receiver; never accept SQL or native templates."""
 
     expectedState: str = Field(min_length=1, max_length=524288)
-    currentTableName: str = Field(pattern=TABLE_NAME_PATTERN, max_length=100)
+    currentTableName: PhysicalName
     receiverRepair: Literal["create_missing_mysql"]
     textColumns: list[str] = Field(
         min_length=1, max_length=50,
@@ -171,7 +186,7 @@ class ProjectReceiverRepair(ProjectName):
 
     @model_validator(mode="after")
     def valid_text_columns(self) -> "ProjectReceiverRepair":
-        if any(len(name) > 100 or not re.fullmatch(COLUMN_NAME_PATTERN, name)
+        if any(not valid_receiver_name(name)
                for name in self.textColumns):
             raise ValueError("TEXT columns must be saved receiver identifiers")
         if len({name.casefold() for name in self.textColumns}) != len(self.textColumns):
@@ -182,6 +197,6 @@ class ProjectReceiverRepair(ProjectName):
 # Project-level and row-level changes share the same public preview/update
 # operations; the closed union still validates each concrete payload strictly.
 ProjectChange = (ProjectUpdate | ProjectRowsAppend | ProjectRowChange | ProjectReceiverRepair
-                 | ProjectRowSettingsChange | ProjectFieldMappingChange | ProjectReceiverChange | ProjectPartitionChange)
+                 | ProjectRowSettingsChange | ProjectFieldMappingChange | ProjectReceiverChange | ProjectPartitionChange | ProjectKafkaChange)
 ProjectPreview = (ProjectDefinition | GroupProjectDefinition | ProjectRowsAppend | ProjectRowChange
-                  | ProjectReceiverRepair | ProjectRowSettingsChange | ProjectFieldMappingChange | ProjectReceiverChange | ProjectPartitionChange)
+                  | ProjectReceiverRepair | ProjectRowSettingsChange | ProjectFieldMappingChange | ProjectReceiverChange | ProjectPartitionChange | ProjectKafkaChange)

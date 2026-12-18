@@ -6,7 +6,9 @@
 """
 from typing import Any
 
-from pydantic import Field
+from pydantic import Field, StrictBool
+
+from ....application.capabilities import require_kafka_schemas
 
 from ....application import project_preview, project_reading, row_schema
 from ....application import project_scenarios
@@ -31,8 +33,11 @@ def list_connections() -> Any:
 
 @threaded_tool(annotations=READ)
 @base_tool
-def list_projects() -> Any:
-    """Read projects visible through the 1C API."""
+def list_projects(include_kafka_schemas: StrictBool = False) -> Any:
+    """List visible projects, optionally with per-row Kafka settings and row identifiers."""
+    if include_kafka_schemas:
+        require_kafka_schemas(CONTEXT.call)
+        return CONTEXT.call("projects/list", {"includeKafkaSchemas": True})
     return CONTEXT.call("projects/list", {})
 
 

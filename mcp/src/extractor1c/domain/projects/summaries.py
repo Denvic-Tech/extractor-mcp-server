@@ -3,6 +3,12 @@ import json
 from typing import Any
 
 from ..paging import list_payload, page
+from .definition import KAFKA_KEYS
+
+
+def _receiver_settings(row: dict[str, Any]) -> dict[str, Any]:
+    return {key: row[key] for key in ("rowIdentifier", *sorted(KAFKA_KEYS), "valueSchemaId",
+                                       "valueSubjectVersion") if key in row}
 
 
 def state_from_verify(value: Any) -> dict[str, Any]:
@@ -30,6 +36,7 @@ def project_rows(state: dict[str, Any]) -> list[dict[str, Any]]:
             "disabled": state.get("disabled"),
             "fields": state.get("fields", []),
             "sourceSettings": state.get("sourceSettings", {}),
+            **_receiver_settings(state),
             **({"s3Partitions": state["s3Partitions"]} if "s3Partitions" in state else {}),
             **({"rowSettings": state["rowSettings"]} if "rowSettings" in state else {}),
         }]
@@ -56,6 +63,7 @@ def summarize_project(state: dict[str, Any], project_name: str,
             "source": row.get("source"),
             "table": row.get("table"),
             "disabled": row.get("disabled", False),
+            **_receiver_settings(row),
             **({"s3Partitions": row["s3Partitions"]} if "s3Partitions" in row else {}),
             **({"rowSettings": row["rowSettings"]} if "rowSettings" in row else {}),
             "fieldCount": len(fields),
@@ -95,6 +103,7 @@ def preview_summary(value: Any, allow_existing_table: bool = False,
             "projectName": value.get("projectName"),
             "stateMatches": value.get("stateMatches"),
             "changes": value["changes"],
+            **_receiver_settings(value),
             **({"rowSettings": value["rowSettings"]} if "rowSettings" in value else {}),
             "rowCount": 0,
             "fieldCount": 0,
@@ -122,6 +131,7 @@ def preview_summary(value: Any, allow_existing_table: bool = False,
             "tableExists": bool(row.get("tableExists")),
             "projectTableExists": bool(row.get("projectTableExists")),
             "sourceSettings": compact_settings,
+            **_receiver_settings(row),
             **({"s3Partitions": row["s3Partitions"]} if "s3Partitions" in row else {}),
             **({"rowSettings": row["rowSettings"]} if "rowSettings" in row else {}),
         })

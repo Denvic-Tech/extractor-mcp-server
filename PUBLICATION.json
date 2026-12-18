@@ -1,7 +1,7 @@
 {
   "product": "Extractor 1C MCP and CLI",
-  "version": "3.3.16",
-  "sourceCommit": "34831bd6b2fa73de6d5bc9c1d215398b6c51ad0d",
+  "version": "3.4.3",
+  "sourceCommit": "01ed46acf956a221ac0b5b115dacaef9cc8f8d50",
   "repository": "https://github.com/Denvic-Tech/extractor-mcp-server",
   "managedFiles": [
     ".dockerignore",
@@ -195,6 +195,7 @@
     "mcp/tests/test_extended_segmentation.py",
     "mcp/tests/test_extractor_settings.py",
     "mcp/tests/test_installer.py",
+    "mcp/tests/test_kafka_row_options.py",
     "mcp/tests/test_ledger_examples.py",
     "mcp/tests/test_mcp_auth.py",
     "mcp/tests/test_mcp_routing.py",

@@ -269,6 +269,33 @@
       "additionalProperties": false,
       "description": "Native metadata source, including tabular sections and virtual tables.",
       "properties": {
+        "valueSubject": {
+          "title": "Valuesubject",
+          "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$",
+          "type": "string"
+        },
+        "valueSchemaType": {
+          "title": "Valueschematype",
+          "enum": [
+            "AVRO",
+            "JSON",
+            "NONE"
+          ],
+          "type": "string"
+        },
+        "valueSubjectCompatibility": {
+          "title": "Valuesubjectcompatibility",
+          "enum": [
+            "NONE",
+            "BACKWARD",
+            "BACKWARD_TRANSITIVE",
+            "FORWARD",
+            "FORWARD_TRANSITIVE",
+            "FULL",
+            "FULL_TRANSITIVE"
+          ],
+          "type": "string"
+        },
         "s3Partitions": {
           "description": "Ordered S3 CSV levels. Omit to keep them, [] clears inactive rules.",
           "items": {
@@ -360,7 +387,7 @@
         "tableName": {
           "title": "Tablename",
           "maxLength": 100,
-          "pattern": "^[A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё0-9_.-]*$",
+          "minLength": 1,
           "type": "string"
         },
         "segmentation": {

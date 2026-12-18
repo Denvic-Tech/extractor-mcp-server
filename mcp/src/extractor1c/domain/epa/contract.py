@@ -1,7 +1,7 @@
 """Опубликованный контракт EPA: закрытая схема запроса для каждого маршрута."""
 from typing import Any, Literal
 
-from pydantic import Field, TypeAdapter, model_validator
+from pydantic import Field, StrictBool, TypeAdapter, model_validator
 
 from ..execution.requests import (
     ProjectExportCancel, ProjectExportCancelRef, ProjectExportRef, ProjectExportStart, ProjectExportStatus,
@@ -14,11 +14,21 @@ from ..projects.changes import (
 )
 from ..projects.definition import GroupProjectDefinition, ProjectDefinition, ProjectName
 from ..projects.s3_csv import S3Change, S3Connection, S3Preview, S3Set
-from ..projects.payloads import uses_s3_partitions
+from ..projects.payloads import uses_kafka_schema, uses_s3_partitions
 from ..projects.refs import ProjectScheduleRef
 from ..requests import EmptyRequest, StrictRequest
 from ..schedules import ProjectSchedulePreview, ProjectScheduleSet
 from .routes import ROUTES
+
+
+class ProjectListRequest(StrictRequest):
+    includeKafkaSchemas: StrictBool | None = None
+
+    @model_validator(mode="after")
+    def require_boolean(self):
+        if "includeKafkaSchemas" in self.model_fields_set and self.includeKafkaSchemas is None:
+            raise ValueError("includeKafkaSchemas must be Boolean")
+        return self
 
 
 class DirectSqlRequest(StrictRequest):
@@ -30,6 +40,8 @@ class DirectSqlRequest(StrictRequest):
     def strict_direct_marker(cls, value: object) -> object:
         if isinstance(value, dict) and value.get("directSql") is not True:
             raise ValueError("directSql must be Boolean true")
+        if isinstance(value, dict) and uses_kafka_schema(value):
+            raise ValueError("Kafka settings cannot be used with directSql")
         if isinstance(value, dict) and uses_s3_partitions(value):
             raise ValueError("S3 CSV partitions require a preview plan")
         return value
@@ -81,7 +93,7 @@ DirectProjectChange = (DirectProjectUpdate | DirectProjectRowsAppend | DirectPro
 SCHEMAS = {"metadata/list": EmptyRequest, "metadata/describe": DescribeObjectRequest,
            "service/readiness": EmptyRequest, "settings/get": EmptyRequest,
            "accounts/subconto/describe": AccountAnalyticsRequest,
-           "connections/list": EmptyRequest, "projects/list": EmptyRequest,
+           "connections/list": EmptyRequest, "projects/list": ProjectListRequest,
            "connections/s3/get": S3Connection, "connections/s3/preview": S3Change,
            "connections/s3/set": S3Set, "projects/s3/preview": S3Preview,
            "projects/preview": ProjectPreview,

@@ -3,6 +3,7 @@ from copy import deepcopy
 import json
 from typing import Any
 
+from .projects.definition import KAFKA_KEYS
 from .projects.payloads import matches_field_mapping_row
 
 
@@ -257,6 +258,8 @@ def confirm_saved(
         for key, actual_key in (("object", "source"), ("tableName", "table"), ("disabled", "disabled")):
             if key in definition:
                 compare(key, definition[key], row.get(actual_key))
+        for key in sorted(KAFKA_KEYS.intersection(definition)):
+            compare(key, definition[key], row.get(key))
         settings = row.get("sourceSettings", {})
         if not isinstance(settings, dict):
             raise ValueError("Invalid saved source settings")

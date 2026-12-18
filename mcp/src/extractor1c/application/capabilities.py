@@ -44,3 +44,10 @@ def project_settings_payload(payload: dict, call_api: CallApi,
             or (epa.supports("project_creation_defaults") and uses_project_creation_defaults(payload))):
         return payload
     return with_legacy_project_defaults(payload)
+
+
+def require_kafka_schemas(call_api: CallApi) -> None:
+    epa = require_capabilities(call_api, "kafka_schemas")
+    version = epa.version_tuple()
+    if version is None or version < (3, 3, 7):
+        raise ApplicationError(CAPABILITY_REQUIRED["kafka_schemas"])

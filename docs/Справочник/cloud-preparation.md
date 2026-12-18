@@ -31,7 +31,7 @@
 
 ## Порядок публикации
 
-1. Обновить Экстрактор 1С начиная с 3.17.1.57 из коммерческой поставки [«Экстрактор данных 1С в BI»](https://bi.denvic.ru/), методы EPA_Projects 3.3.6 и MCP 3.3.16. Проверить отдельно mcpVersion, expectedOneCMethodsVersion, фактическую oneCMethodsVersion и capabilities через readiness.
+1. Обновить Экстрактор 1С начиная с 3.17.1.57 из коммерческой поставки [«Экстрактор данных 1С в BI»](https://bi.denvic.ru/), методы EPA_Projects 3.3.6 и MCP 3.4.3. Проверить отдельно mcpVersion, expectedOneCMethodsVersion, фактическую oneCMethodsVersion и capabilities через readiness.
 2. Развернуть MCP в доступной к 1С сети с постоянным томом.
 3. Настроить DNS/TLS и ограничение входящего трафика.
 4. Проверить `/health`, затем MCP-инструмент `readiness`: он проверяет хранилище операций и доступ выбранного транспорта.
