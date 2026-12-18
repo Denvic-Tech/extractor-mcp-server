@@ -43,10 +43,12 @@ def readiness() -> dict:
     """Verify that the MCP service can reach and authenticate to the 1C API."""
     # Версии читаются из пакета при каждом вызове: номер релиза MCP и версия
     # контракта EPA независимы и не подменяют друг друга.
-    return readiness_scenario.readiness(
+    target = runtime._target.get()
+    result = readiness_scenario.readiness(
         CONTEXT, mcp_version=extractor1c.__version__,
         expected_methods_version=extractor1c.EPA_CONTRACT_VERSION, message=AI_SKILL_REQUIREMENTS,
     )
+    return {**result, "baseId": target.base_id, "transport": target.settings.transport}
 
 
 @threaded_tool(annotations=READ)
@@ -63,9 +65,10 @@ def list_skills() -> dict:
 
 
 @threaded_tool(annotations=READ)
-def get_skill(skill_id: str, document: str = "SKILL.md") -> dict:
-    """Read the full Markdown text of a project skill or one of its listed reference documents."""
+def get_skill(skill_id: str, document: str = "SKILL.md", section: str | None = None,
+              if_sha256: str | None = None) -> dict:
+    """Read a skill document or exact Markdown heading; reuse cached text if sha256 matches."""
     try:
-        return get_skill_data(skill_id, document)
+        return get_skill_data(skill_id, document, section=section, if_sha256=if_sha256)
     except ValueError as exc:
         raise ToolError(str(exc)) from None

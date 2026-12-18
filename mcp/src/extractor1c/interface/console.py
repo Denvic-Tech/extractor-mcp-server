@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import sqlite3
 import sys
+from typing import Literal, get_args, get_origin
 
 from mcp.server.fastmcp.exceptions import ToolError
 from pydantic import ValidationError
@@ -97,6 +98,14 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _string_option(annotation, value: str) -> bool:
+    """Распознать строки и строковые варианты Literal, в том числе необязательные."""
+    if annotation in (str, str | None):
+        return True
+    variants = get_args(annotation) if type(None) in get_args(annotation) else (annotation,)
+    return any(get_origin(item) is Literal and value in get_args(item) for item in variants)
+
+
 def _arguments(command: Command, args: argparse.Namespace) -> dict:
     """Объединить JSON и флаги без переопределения значений и проверить общую модель.
 
@@ -114,7 +123,7 @@ def _arguments(command: Command, args: argparse.Namespace) -> dict:
         if name in payload:
             raise InputError(f"Параметр {name} передан дважды")
         value = getattr(args, name)
-        if isinstance(value, str) and field.annotation not in (str, str | None):
+        if isinstance(value, str) and not _string_option(field.annotation, value):
             try:
                 value = json.loads(value, object_pairs_hook=_unique_keys)
             except ValueError:

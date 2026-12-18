@@ -1,31 +1,44 @@
 """Versioned JSON input for native project construction; no handwritten BSL/SQL."""
 from typing import Literal
 
-from pydantic import Field, StrictBool, StrictInt, model_validator
+from pydantic import Field, StrictBool, StrictInt, model_serializer, model_validator
 
 from ..identifiers import OBJECT_NAME_PATTERN, TABLE_NAME_PATTERN
 from ..requests import StrictRequest
 from .definition import ProjectConnection, ProjectDefinition, ProjectName, Segmentation
+from .iceberg import IcebergReceiverSettings
+from .s3 import S3RowSettings
 
 
-class TemplateDefinition(ProjectName, ProjectConnection):
+class TemplateDefinition(ProjectName, ProjectConnection, IcebergReceiverSettings, S3RowSettings):
     """Native metadata source, including tabular sections and virtual tables."""
 
     object: str = Field(pattern=OBJECT_NAME_PATTERN, max_length=512)
-    tableName: str = Field(pattern=TABLE_NAME_PATTERN, max_length=100)
+    tableName: str | None = Field(default=None, pattern=TABLE_NAME_PATTERN, max_length=100)
     segmentation: list[Segmentation] = Field(max_length=500)
     periodicity: Literal["", "Час", "День", "Неделя", "Месяц", "Квартал", "Полугодие", "Период",
                          "Запись", "Регистратор", "Секунда", "Минута", "Декада", "Авто"] | None = None
     selectedFields: list[str] = Field(default_factory=list, max_length=500)
     includeGuids: StrictBool | None = None
     includeMetadataTypes: StrictBool | None = None
+    inheritExtractorSettings: StrictBool | None = None
+    includeExcludedFields: list[str] = Field(default_factory=list, max_length=500)
     guidColumnNames: dict[str, str] = Field(default_factory=dict)
     maxItemsPerBatch: StrictInt = Field(default=0, ge=0, le=1000000)
+
+    @model_serializer(mode="wrap")
+    def api_payload(self, handler):
+        payload = handler(self)
+        if "s3Partitions" not in self.model_fields_set:
+            payload.pop("s3Partitions", None)
+        return self._iceberg_payload(payload)
 
     @model_validator(mode="after")
     def validate_native_definition(self):
         """Reuse native field/mapping validation and require unique grouping paths."""
-        ProjectDefinition.model_validate(self.model_dump())
+        if "tableName" in self.model_fields_set and self.tableName is None:
+            raise ValueError("Omit tableName to preview the name from Extractor settings")
+        ProjectDefinition.model_validate(self.model_dump(exclude_none=True))
         paths = [s.field.casefold() for s in self.segmentation]
         if len(paths) != len(set(paths)):
             raise ValueError("Duplicate segmentation field")
@@ -50,7 +63,7 @@ class ProjectTemplateRequest(StrictRequest):
 
     def native_definition(self) -> ProjectDefinition:
         """Return an input for the existing preview/plan flow, without version envelope."""
-        return ProjectDefinition.model_validate(self.definition.model_dump())
+        return ProjectDefinition.model_validate(self.definition.model_dump(exclude_none=True))
 
 
 def project_template_schema() -> dict:
@@ -64,12 +77,21 @@ def project_template_schema() -> dict:
         {"properties": {role: {"const": True}}, "required": [role]}
         for role in ("regular", "extended", "initialization")
     ]
-    schema["$defs"]["TemplateDefinition"]["allOf"] = [{
+    definition = schema["$defs"]["TemplateDefinition"]
+    definition["allOf"] = [{
         "if": {"properties": {"segmentation": {"contains": {
             "properties": {"field": {"const": "Ссылка"}, "segment": {"const": "По значению"}},
             "required": ["field", "segment"],
         }}}, "required": ["segmentation"]},
         "then": {"properties": {"maxItemsPerBatch": {"const": 1000}}, "required": ["maxItemsPerBatch"]},
     }]
-    schema["$defs"]["TemplateDefinition"]["properties"]["selectedFields"]["uniqueItems"] = True
+    definition["properties"]["selectedFields"]["uniqueItems"] = True
+    # При отсутствии имени штатный режим не может быть отключен явно.
+    table_name = definition["properties"]["tableName"]
+    table_name.update(table_name.pop("anyOf")[0])
+    del table_name["default"]
+    definition["anyOf"] = [
+        {"required": ["tableName"]},
+        {"properties": {"inheritExtractorSettings": {"not": {"const": False}}}},
+    ]
     return schema

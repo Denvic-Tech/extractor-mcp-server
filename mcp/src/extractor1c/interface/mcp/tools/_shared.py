@@ -22,6 +22,8 @@ def _commit(plan_id: str | None, operation_id: str, action: Action,
 
 
 @tool_errors
-def _write_project(action: Action, plan_id: str | None, operation_id: str, direct: Any) -> Any:
+def _write_project(action: Action, plan_id: str | None, operation_id: str, direct: Any,
+                   *, confirm_external_resources: bool = False) -> Any:
     """Select exactly one closed input contract, before journal or network work."""
-    return commits.write_project(CONTEXT, action, plan_id, operation_id, direct)
+    return commits.write_project(CONTEXT, action, plan_id, operation_id, direct,
+                                 confirm_external_resources=confirm_external_resources)

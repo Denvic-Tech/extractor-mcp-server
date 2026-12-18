@@ -22,7 +22,8 @@ def readiness(ctx: AppContext, *, mcp_version: str, expected_methods_version: st
         if exc.status not in {400, 404}:
             raise
         build = {"methodsVersion": None, "capabilities": []}
-        version_warning = "Published 1C API does not expose its methods version; update the extension"
+        version_warning = (f"Published 1C API does not expose its methods version (HTTP {exc.status}); "
+                           "update the extension")
     if (not isinstance(build, dict)
             or (build.get("methodsVersion") is None and not version_warning)
             or (build.get("methodsVersion") is not None

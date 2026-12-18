@@ -5,13 +5,13 @@ from dataclasses import dataclass
 from functools import wraps
 import inspect
 import os
-from typing import Callable, ParamSpec, TypeVar
+from typing import Annotated, Callable, Literal, ParamSpec, TypeVar
 
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from ... import __version__
 from ...application.errors import ApplicationError, LicenseRejected
@@ -138,16 +138,22 @@ def threaded_tool(
     return register
 
 
+ExpectedTransport = Annotated[Literal["direct_http", "dcc"] | None, Field(
+    description="Transport selected for the requested 1C base. Supply with explicit base_id.",
+)]
+
+
 def base_tool(function):
-    """Добавить base_id в сигнатуру и закрепить выбранную базу до выхода из вызова.
+    """Проверить ожидаемый транспорт и закрепить выбранную базу до выхода из вызова.
 
     Вложенные сценарии используют один Target. Сброс по токену в finally
     восстанавливает прежний контекст и при исключении.
     """
     @wraps(function)
-    def wrapped(*args, base_id: str | None = None, **kwargs):
+    def wrapped(*args, base_id: str | None = None,
+                expected_transport: ExpectedTransport = None, **kwargs):
         with reported_to_client():
-            target = runtime.select_target(base_id)
+            target = runtime.select_target(base_id, expected_transport)
             token = runtime._target.set(target)
             try:
                 return function(*args, **kwargs)
@@ -157,7 +163,10 @@ def base_tool(function):
     signature = inspect.signature(function, eval_str=True)
     wrapped.__signature__ = signature.replace(parameters=[*signature.parameters.values(),
         inspect.Parameter("base_id", inspect.Parameter.KEYWORD_ONLY, default=None,
-                          annotation=str | None)])
-    wrapped.__annotations__ = {**inspect.get_annotations(function, eval_str=True), "base_id": str | None}
+                          annotation=str | None),
+        inspect.Parameter("expected_transport", inspect.Parameter.KEYWORD_ONLY, default=None,
+                          annotation=ExpectedTransport)])
+    wrapped.__annotations__ = {**inspect.get_annotations(function, eval_str=True),
+                               "base_id": str | None, "expected_transport": ExpectedTransport}
     wrapped._reports_tool_errors = True
     return wrapped

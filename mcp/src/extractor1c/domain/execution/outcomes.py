@@ -3,6 +3,7 @@
 Операцию завершает только явный и корректно оформленный исход. Всё остальное
 оставляет её неопределённой: повторять запись с новым ID нельзя.
 """
+import json
 from typing import Any
 
 from ..identifiers import is_uuid
@@ -14,10 +15,24 @@ CANCELLATION_INDETERMINATE = "Cancellation is indeterminate; read the original t
 EXECUTION_INDETERMINATE = (
     "Project execution is indeterminate; read get_operation_status and task status before any new start"
 )
+EXTERNAL_RESOURCES_BLOCKED = "EXTERNAL_RESOURCES_BLOCKED"
+EXTERNAL_RESOURCES_WARNING = (
+    "В 1С включена защита копии базы: работа с внешними ресурсами запрещена."
+)
+
+
+def external_resources_blocked(result: Any) -> bool:
+    blockers = result.get("blockers") if isinstance(result, dict) else None
+    return isinstance(blockers, list) and EXTERNAL_RESOURCES_BLOCKED in blockers
 
 
 def execution_result_problem(action: str, payload: dict[str, Any], result: Any) -> str | None:
     """Вернуть причину, по которой ответ нельзя считать исходом операции, или ``None``."""
+    if action == "s3_connection":
+        if (not isinstance(result, dict) or result.get("ok") is not True
+                or result.get("connectionName") != payload["connectionName"]
+                or json.dumps(result.get("applied"), sort_keys=True) != json.dumps(payload["settings"], sort_keys=True)):
+            return "S3 connection update is indeterminate; verify the saved settings"
     if action == "update" and "receiverChange" in payload:
         if (not isinstance(result, dict) or result.get("ok") is not True
                 or not is_uuid(result.get("projectRef"))

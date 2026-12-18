@@ -1,12 +1,13 @@
 # Команды MCP и CLI
 
-В обоих режимах доступны 36 операций. В MCP имя из таблицы передаётся как
+В обоих режимах доступны 40 операций. В MCP имя из таблицы передаётся как
 имя инструмента. В CLI оно следует за `extractor1c`. Выберите раздел или
 откройте [сценарии применения](use-cases.md).
 
 - [Подключение и навыки](commands/access.md) (7)
 - [Поиск и анализ метаданных](commands/metadata.md) (6)
 - [Проекты и планы](commands/projects.md) (8)
+- [CSV в S3](commands/s3-csv.md) (4)
 - [Шаблоны проектов](commands/templates.md) (3)
 - [Очередь, выгрузка и контроль](commands/execution.md) (9)
 - [Расписание](commands/schedule.md) (3)
@@ -14,7 +15,8 @@
 ## Как читать справочник
 
 Например, для проверки базы в MCP вызовите `readiness` с аргументами
-`{"base_id":"erp"}`. В CLI используйте `extractor1c readiness --base-id erp`.
+`{"base_id":"erp","expected_transport":"direct_http"}`. В CLI используйте
+`extractor1c readiness --route web --base-id erp --expected-transport direct_http`.
 Указывайте параметры после имени команды. В JSON сохраняйте подчёркивания,
 в именах флагов заменяйте их на дефисы. Для вложенных объектов удобно использовать
 `--input файл.json`. Если в примере указан `--input`, сохраните в файл JSON
@@ -50,6 +52,10 @@
 | [`get_project_plan`](commands/projects.md#get_project_plan) | Продолжить сценарий или проверить план | Чтение или проверка |
 | [`create_project`](commands/projects.md#create_project) | Сохранить новый проект | Запись |
 | [`update_project`](commands/projects.md#update_project) | Изменить существующий проект | Запись |
+| [`get_s3_csv_connection`](commands/s3-csv.md#get_s3_csv_connection) | Прочитать настройки CSV в S3 | Чтение или проверка |
+| [`preview_s3_csv_connection`](commands/s3-csv.md#preview_s3_csv_connection) | Проверить изменение общего подключения | Чтение или проверка |
+| [`set_s3_csv_connection`](commands/s3-csv.md#set_s3_csv_connection) | Сохранить настройки общего подключения | Запись |
+| [`preview_s3_csv`](commands/s3-csv.md#preview_s3_csv) | Проверить пути и получить схему проекта | Чтение или проверка |
 | [`get_project_template_schema`](commands/templates.md#get_project_template_schema) | Получить схему шаблона | Чтение или проверка |
 | [`validate_project_template`](commands/templates.md#validate_project_template) | Проверить шаблон локально | Чтение или проверка |
 | [`preview_project_template`](commands/templates.md#preview_project_template) | Проверить шаблон в выбранной базе | Чтение или проверка |
@@ -68,8 +74,17 @@
 
 ## Настройки выбранной базы
 
-Перед работой с базой вызовите `list_bases` и передавайте выбранный `base_id`
-во все относящиеся к ней вызовы. Возможности методов 1С проверяются через `readiness`.
+Перед работой с базой сверяйте настройки подключения через `health` и
+`list_bases`. Агент передаёт `base_id` и `expected_transport` во все вызовы
+к базе. При несовпадении `expected_transport` с настройками экземпляра MCP
+отклоняет запрос до обращения к базе. Параметр допускает `direct_http` и `dcc`,
+требует явный `base_id` при передаче и остаётся необязательным для ранее
+подключённых клиентов. `readiness` возвращает `baseId`, `transport` и
+возможности методов 1С.
+
+В CLI для всех команд с `--base-id` доступен флаг `--expected-transport`.
+Параметр `--route` выбирает маршрут, а `--expected-transport` проверяет его до
+обращения к базе. Для `--route web` укажите `direct_http`, для `--route dcc` укажите `dcc`.
 
 Перед подготовкой проекта через прямой HTTP или DCC прочитайте
 `get_extractor_settings(base_id="...")`. Ответ `settings` содержит действующие
@@ -138,5 +153,17 @@ MCP исключает `ПользовательскиеДанные` из от�
 отдельные действия. Чтение приёмника само по себе не подтверждает равенство источнику;
 `typeComparison:"unknown"` не подтверждает совпадение типов. Статус `idle` без
 `taskId` не означает успешно завершённую выгрузку.
+
+При частичной записи проекта с ошибкой создания таблицы ответ содержит
+`ok: false`, `projectRef` и доступную диагностику 1С. Поля
+`errorId`, `errorDetails`, `errorDetailsRedacted` и `errorDetailsTruncated`
+доступны в результате записи и при чтении этой же операции через
+`get_operation_status`, когда 1С их вернула. Чувствительное описание
+маскируется, а `errorId` позволяет найти запись в журнале регистрации 1С.
+Флаги маскировки и усечения могут прийти без текста ошибки.
+При `verification.nextAction: inspect_project_receiver` сверьте схему таблицы
+в приёмнике. Если нужно восстановить исходный ответ, вызовите
+`get_operation_status` с прежним `operation_id`. Устраните ошибку и подтвердите
+готовность таблицы перед инициализацией очереди или выгрузкой.
 
 [Примеры запросов и действий агента](../../mcp/skills/extractor1c/references/25-prompt-examples.md).

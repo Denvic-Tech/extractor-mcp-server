@@ -51,6 +51,7 @@ extractor1c preview_project_initialization --base-id erp --project-guid 2f48775a
 | `operation_id` | `--operation-id` | строка | обязательно | Новый UUID на одно действие. При повторном чтении или сверке сохраняйте исходный UUID. |
 | `project_guid` | `--project-guid` | строка | по ситуации | GUID проекта из `projectRef`. |
 | `base_id` | `--base-id` | строка | по ситуации | Значение `baseId` из `list_bases`. Укажите явно, если доступно несколько баз и нет базы по умолчанию. |
+| `confirm_external_resources` | `--confirm-external-resources` | флаг | `false` | Только для плана, который требует подтверждения доступа к внешним ресурсам. Передавайте с `plan_id` после явного согласия пользователя на разовый запуск. |
 
 **MCP**
 
@@ -101,6 +102,7 @@ extractor1c preview_project_export --base-id erp --project-guid 2f48775a-60bf-4f
 | `operation_id` | `--operation-id` | строка | обязательно | Новый UUID на одно действие. При повторном чтении или сверке сохраняйте исходный UUID. |
 | `project_guid` | `--project-guid` | строка | по ситуации | GUID проекта из `projectRef`. |
 | `base_id` | `--base-id` | строка | по ситуации | Значение `baseId` из `list_bases`. Укажите явно, если доступно несколько баз и нет базы по умолчанию. |
+| `confirm_external_resources` | `--confirm-external-resources` | флаг | `false` | Только для плана, который требует подтверждения доступа к внешним ресурсам. Передавайте с `plan_id` после явного согласия пользователя на разовый запуск. |
 
 **MCP**
 
@@ -149,6 +151,7 @@ extractor1c get_operation_status --base-id erp --operation-id ae212548-27e0-4305
 | `task_id` | `--task-id` | строка | по ситуации | Идентификатор задачи 1С из `result.taskId`. |
 | `include_diagnostics` | `--include-diagnostics` | флаг | `false` | Добавить события истории. Требуются `task_id` и возможность `query_diagnostics`. |
 | `details` | `--details` | флаг | `false` | Вернуть подробный результат вместо компактной сводки. |
+| `include_s3_csv` | `--include-s3-csv` | булево | `false` | [Схема и манифесты CSV в S3](s3-csv.md). Требуются `task_id` и `s3_csv_status`. |
 | `wait_seconds` | `--wait-seconds` | целое | `0` | Ожидание с повторным чтением той же задачи, от 0 до 30 секунд. |
 | `base_id` | `--base-id` | строка | по ситуации | Значение `baseId` из `list_bases`. Укажите явно, если доступно несколько баз и нет базы по умолчанию. |
 

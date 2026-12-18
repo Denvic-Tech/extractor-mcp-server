@@ -25,15 +25,17 @@ def context(values, transport="direct_http", capabilities=None):
 
 
 @pytest.mark.parametrize("transport", ["direct_http", "dcc"])
-def test_settings_passes_server_fields_and_filters_sensitive_keys(transport):
+@pytest.mark.parametrize("naming_mode, expected_mode", [("", "Имя"), ("Имя", "Имя"), ("SQL", "SQL"), (None, None)])
+def test_settings_passes_server_fields_and_filters_sensitive_keys(transport, naming_mode, expected_mode):
     settings = {
-        "СпособИменованияОбъектов": "",
+        "СпособИменованияОбъектов": expected_mode,
         "ВыгружатьГуидыСсылочныхТипов": False,
         "ИсключениеПолейПоТипу": [{"xml": "<Type/>"}],
         "ДополнительнаяНастройка": [{"Включено": False, "Порог": 0, "Описание": None}],
     }
     values = {
         **settings,
+        "СпособИменованияОбъектов": naming_mode,
         "ЦУМРестЛогин": "private",
         "ПользователиОбновления": ["private"],
         "ПользовательскиеДанные": [{"Значение": "private"}],
@@ -44,6 +46,7 @@ def test_settings_passes_server_fields_and_filters_sensitive_keys(transport):
     ctx = context(values, transport=transport, capabilities=["extractor_settings", "extractor_settings_full"])
     result = read_settings(ctx)
     assert result["settings"] == settings
+    assert values["СпособИменованияОбъектов"] == naming_mode
     assert "secret" not in str(result) and "private" not in str(result)
     if transport == "dcc":
         ctx.call.assert_not_called()

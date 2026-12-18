@@ -18,13 +18,13 @@ def analyze_reference_graph(call_api: CallApi, object_name: str,
                             max_depth: int = 4, max_nodes: int = 500,
                             max_edges: int = 2000,
                             include_tabular_sections: bool = True,
-                            account_scope: dict | None = None) -> dict[str, Any]:
+                            account_scope: dict | None = None, *, focus_path: str | None = None) -> dict[str, Any]:
     """Expand requested paths and nonperiodic registers; never infer joins by name."""
     DescribeObjectRequest(object=object_name)
     scope = AccountScope.model_validate(account_scope) if account_scope is not None else None
     if not 1 <= max_depth <= 10 or not 1 <= max_nodes <= 1000 or not 1 <= max_edges <= 10000:
         raise ValueError("Invalid graph limits: depth 1..10, nodes 1..1000, edges 1..10000")
-    paths = sorted(set(expand_paths or []))
+    paths = sorted(set([focus_path] if focus_path is not None else expand_paths or []))
     if len(paths) > 100 or any(
         not isinstance(path, str) or len(path) > 512
         or not re.fullmatch(FIELD_PATH, path)
@@ -84,6 +84,9 @@ def analyze_reference_graph(call_api: CallApi, object_name: str,
             if scope is not None and source == object_name and source.startswith("РегистрБухгалтерии.") and re.fullmatch(r"(?:Вид)?Субконто(?:Дт|Кт)?\d*", f["name"]):
                 # Assigned account kinds replace the unconstrained metadata union.
                 continue
+            field_path = prefix + "." + f["name"] if prefix else f["name"]
+            if focus_path is not None and prefix != focus_path and not requested(field_path):
+                continue
             targets = f.get("metadataTargets", [])
             if not isinstance(targets, list):
                 continue
@@ -108,6 +111,9 @@ def analyze_reference_graph(call_api: CallApi, object_name: str,
                              n, "tabular_section") for n in sections)
 
         for f, target, relation in outgoing:
+            path = prefix + "." + f["name"] if prefix else f["name"]
+            if relation == "tabular_section" and focus_path is not None and prefix != focus_path and not requested(path):
+                continue
             if len(edges) >= max_edges:
                 warnings.add("max_edges")
                 truncated = True
@@ -116,7 +122,6 @@ def analyze_reference_graph(call_api: CallApi, object_name: str,
             target_node = node(target)
             if target_node is None:
                 continue
-            path = prefix + "." + f["name"] if prefix else f["name"]
             seen_paths.add(path)
             step = {"source": source, "field": f["name"], "target": target, "relation": relation}
             route = (*steps, step)
@@ -144,7 +149,7 @@ def analyze_reference_graph(call_api: CallApi, object_name: str,
                 target_node["periodic"] = False
                 edge["join"] = {"sourceField": f["name"], "targetField": None,
                                 "requiresValidation": True}
-            expand = register or relation == "tabular_section" or requested(path)
+            expand = requested(path) or (focus_path is None and (register or relation == "tabular_section"))
             if target.startswith("Перечисление."):
                 continue
             if expand:

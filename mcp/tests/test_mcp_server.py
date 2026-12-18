@@ -5,14 +5,17 @@ import json
 import uuid
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from extractor1c.mcp_server import app, get_project_plan, preview_project, update_project
+from extractor1c.infrastructure.dcc import DccClient
+from extractor1c.infrastructure.onec_http import ProjectsApiClient
 from extractor1c.infrastructure.operation_store import OperationStore
+from extractor1c.infrastructure.settings import ApiSettings
 from extractor1c.domain.projects.changes import ProjectRowChange, ProjectRowsAppend
 
 TOKEN = "secret-token"
@@ -59,6 +62,69 @@ def check_direct_sql_over_mcp(http):
             assert not replay["isError"]
             assert json.loads(replay["content"][0]["text"])["replayed"] is True
             backend.assert_not_called()
+
+
+def check_create_failure_over_mcp(http):
+    text = ('Ошибка при вызове метода контекста (Записать)\n'
+            '{Справочник.Экс_Проекты.МодульОбъекта(3)}: ПередЗаписью\n'
+            '{ОбщийМодуль.УдалениеПомеченныхОбъектовСлужебный.Модуль(5)}: '
+            'Если ВыполняетсяУдалениеОбъектов = "Тест" Тогда\nНарушение прав доступа!')
+    route = "projects/create"
+    for transport in ("direct_http", "dcc"):
+        for with_details in (True, False):
+            operation_id, error_id, task_id = (str(uuid.uuid4()) for _ in range(3))
+            native = {"code": "OPERATION_FAILED", "errorId": error_id, "error": "password=private-value"}
+            if with_details:
+                native.update(errorDetails=text + '\npassword="private-value";token=private-token',
+                              errorDetailsFormat="masked_native_v1", errorDetailsRedacted=False,
+                              errorDetailsTruncated=False)
+            relay = {"status": "failed", "result_ready": True, "http_status": 409, "result": native,
+                     "operation_id": operation_id, "method": route, "task_id": task_id}
+            response = Mock(status_code=409, headers={})
+            response.json.return_value = native
+            session = Mock()
+            session.post.return_value = response
+            http_api = ProjectsApiClient(ApiSettings(url="https://example.test/hs/extractor-projects/v1",
+                                                     user="operator"), session)
+
+            def upstream(target, method, body, *, operation_id, on_accepted):
+                assert target.settings.transport == transport
+                if method == "service/readiness":
+                    assert body == {}
+                    return {"capabilities": ["direct_sql_operations", "extractor_settings_full"]}
+                assert method == route
+                if transport == "dcc":
+                    on_accepted(operation_id, method, task_id)
+                    return DccClient._result(relay, method)
+                return http_api.call(method, body)
+
+            target = Mock(settings=Mock(transport=transport))
+            with TemporaryDirectory() as directory:
+                store = OperationStore(Path(directory) / "ops.sqlite")
+                with (patch("extractor1c.interface.mcp.runtime.select_target", return_value=target),
+                      patch("extractor1c.interface.mcp.runtime.operation_store", return_value=store),
+                      patch("extractor1c.interface.mcp.runtime._has_direct_capability", return_value=True),
+                      patch("extractor1c.interface.mcp.runtime.call_target", side_effect=upstream),
+                      patch("extractor1c.interface.mcp.runtime.relay_operation", return_value=relay)):
+                    failure = rpc(http, "tools/call", {"name": "create_project", "arguments": {
+                        "operation_id": operation_id, "definition": {
+                            "object": "Справочник.Валюты", "projectName": "Check", "tableName": "currency",
+                        },
+                    }})
+                    status = rpc(http, "tools/call", {"name": "get_operation_status", "arguments": {
+                        "operation_id": operation_id,
+                    }})
+            assert failure["isError"] and not status["isError"]
+            tool_error = failure["content"][0]["text"]
+            store_status = json.loads(status["content"][0]["text"])
+            assert "HTTP 409" in tool_error and "OPERATION_FAILED" in tool_error and error_id in tool_error
+            assert operation_id in tool_error and "indeterminate" in tool_error
+            assert store_status["status"] == "indeterminate"
+            assert (json.dumps(text, ensure_ascii=False)[1:-1] in tool_error) is with_details
+            assert "private-value" not in tool_error and "private-token" not in tool_error
+            if transport == "dcc":
+                assert store_status["dcc"]["result"]["errorId"] == error_id
+                assert "private-value" not in str(store_status) and "private-token" not in str(store_status)
 
 
 def check_reference_graph_scenarios_over_mcp(http):
@@ -138,21 +204,26 @@ def test_mcp_protocol_and_backend_dispatch():
         assert "get_skill" in initialized["instructions"]
         assert 'document="SKILL.md"' in initialized["instructions"]
         assert "references/10-mcp-projects.md" in initialized["instructions"]
+        assert "base_id and expected_transport to readiness and every base-specific call" in initialized["instructions"]
+        assert "Get user confirmation before switching transport" in initialized["instructions"]
         check_reference_graph_scenarios_over_mcp(http)
         check_partition_scenarios_over_mcp(http)
         with patch("extractor1c.interface.mcp.runtime.call_api", side_effect=lambda route, body:
                    {"methodsVersion": "1.2.0", "capabilities": ["account_subconto_settings"]}
                    if route == "service/readiness" else [{"name": "test"}]):
-            ready_result = rpc(http, "tools/call", {"name": "readiness", "arguments": {}})
+            ready_result = rpc(http, "tools/call", {"name": "readiness", "arguments": {
+                "base_id": "default", "expected_transport": "direct_http",
+            }})
         assert not ready_result["isError"]
         ready = json.loads(ready_result["content"][0]["text"])
         assert ready["ready"] is True
         assert ready["connectionCount"] == 1
         assert ready["oneCMethodsVersion"] == "1.2.0"
+        assert ready["baseId"] == "default" and ready["transport"] == "direct_http"
         assert ready["message"] in initialized["instructions"]
         listed = rpc(http, "tools/list", {})
         tools = {tool["name"]: tool for tool in listed["tools"]}
-        assert len(tools) == 36
+        assert len(tools) == 40
         assert tools["get_extractor_settings"]["annotations"]["readOnlyHint"] is True
         repair_schema = tools["preview_project"]["inputSchema"]["$defs"]["ProjectReceiverRepair"]
         assert repair_schema["additionalProperties"] is False
@@ -176,6 +247,7 @@ def test_mcp_protocol_and_backend_dispatch():
         assert tools["inspect_project_receiver"]["inputSchema"]["additionalProperties"] is False
         assert set(tools["inspect_project_receiver"]["inputSchema"]["properties"]) == {
             "project_guid", "project_row_id", "checks", "sample_fields", "sample_limit", "details", "base_id",
+            "expected_transport",
         }
         with patch("extractor1c.interface.mcp.runtime.call_api") as receiver_backend:
             invalid_receiver = rpc(http, "tools/call", {"name": "inspect_project_receiver", "arguments": {
@@ -201,7 +273,9 @@ def test_mcp_protocol_and_backend_dispatch():
         assert [call.args[0] for call in receiver_backend.call_args_list] == ["service/readiness", "projects/receiver/inspect"]
         assert tools["preview_project_export_cancellation"]["annotations"]["readOnlyHint"] is True
         assert tools["cancel_project_export"]["annotations"]["readOnlyHint"] is False
-        assert set(tools["cancel_project_export"]["inputSchema"]["properties"]) == {"plan_id", "operation_id", "base_id"}
+        assert set(tools["cancel_project_export"]["inputSchema"]["properties"]) == {
+            "plan_id", "operation_id", "base_id", "expected_transport",
+        }
         assert "get_metadata_snapshot" in tools
         assert {"get_project_template_schema", "validate_project_template", "preview_project_template"} <= set(tools)
         schema_result = rpc(http, "tools/call", {"name": "get_project_template_schema", "arguments": {}})
@@ -210,7 +284,8 @@ def test_mcp_protocol_and_backend_dispatch():
         assert "analyze_accumulation_register" not in tools
         assert tools["analyze_reference_graph"]["annotations"]["readOnlyHint"] is True
         assert set(tools["analyze_reference_graph"]["inputSchema"]["properties"]) == {
-            "object", "expand_paths", "max_depth", "max_nodes", "max_edges", "include_tabular_sections", "account_scope", "snapshot_id", "details", "base_id",
+            "object", "expand_paths", "max_depth", "max_nodes", "max_edges", "include_tabular_sections", "account_scope", "snapshot_id", "details", "base_id", "expected_transport",
+            "view", "path", "cursor", "limit", "max_response_chars",
         }
         with patch("extractor1c.interface.mcp.runtime.call_api", return_value=[]):
             graph_result = rpc(http, "tools/call", {
@@ -220,13 +295,25 @@ def test_mcp_protocol_and_backend_dispatch():
         graph = json.loads(graph_result["content"][0]["text"])
         assert graph["object"] == "Справочник.Номенклатура"
         assert graph["nodes"][0]["expanded"] is True
+        with patch("extractor1c.interface.mcp.runtime.call_api", return_value=[
+            {"name": "Код", "type": "Строка", "metadataTargets": []},
+        ]) as graph_backend:
+            compact_graph = rpc(http, "tools/call", {"name": "analyze_reference_graph", "arguments": {
+                "object": "Справочник.Номенклатура", "view": "summary", "max_response_chars": 1000,
+            }})
+        assert not compact_graph["isError"]
+        graph_page = json.loads(compact_graph["content"][0]["text"])
+        assert graph_page["items"] == [{"name": "Код", "type": "Строка", "referenceCount": 0}]
+        assert [call.args[0] for call in graph_backend.call_args_list] == ["metadata/describe"]
         assert tools["preview_project_initialization"]["annotations"]["readOnlyHint"] is True
         assert tools["initialize_project_queue"]["annotations"]["readOnlyHint"] is False
-        assert set(tools["initialize_project_queue"]["inputSchema"]["properties"]) == {"plan_id", "operation_id", "project_guid", "base_id"}
+        assert set(tools["initialize_project_queue"]["inputSchema"]["properties"]) == {
+            "plan_id", "operation_id", "project_guid", "base_id", "expected_transport", "confirm_external_resources",
+        }
         assert tools["get_project_export_status"]["annotations"]["readOnlyHint"] is True
         assert tools["get_project_export_status"]["inputSchema"]["additionalProperties"] is False
         assert set(tools["get_project_export_status"]["inputSchema"]["properties"]) == {
-            "project_guid", "task_id", "include_diagnostics", "details", "wait_seconds", "base_id",
+            "project_guid", "task_id", "include_diagnostics", "details", "wait_seconds", "include_s3_csv", "base_id", "expected_transport",
         }
         for bad_status_arguments in (
             {"include_diagnostics": {"sql": "SELECT 1"}},
@@ -242,17 +329,22 @@ def test_mcp_protocol_and_backend_dispatch():
             status_backend.assert_not_called()
         assert tools["preview_project_export"]["annotations"]["readOnlyHint"] is True
         assert tools["start_project_export"]["annotations"]["readOnlyHint"] is False
-        assert set(tools["start_project_export"]["inputSchema"]["properties"]) == {"plan_id", "operation_id", "project_guid", "base_id"}
+        assert set(tools["start_project_export"]["inputSchema"]["properties"]) == {
+            "plan_id", "operation_id", "project_guid", "base_id", "expected_transport", "confirm_external_resources",
+        }
         assert tools["get_project_schedule"]["annotations"]["readOnlyHint"] is True
         assert tools["preview_project_schedule"]["annotations"]["readOnlyHint"] is True
         assert tools["set_project_schedule"]["annotations"]["readOnlyHint"] is False
-        assert set(tools["set_project_schedule"]["inputSchema"]["properties"]) == {"plan_id", "operation_id", "base_id"}
+        assert set(tools["set_project_schedule"]["inputSchema"]["properties"]) == {
+            "plan_id", "operation_id", "base_id", "expected_transport",
+        }
         assert tools["list_skills"]["annotations"]["readOnlyHint"] is True
         assert tools["get_skill"]["annotations"]["readOnlyHint"] is True
         assert tools["search_metadata"]["annotations"]["readOnlyHint"] is True
         assert tools["create_project"]["annotations"]["readOnlyHint"] is False
         assert tools["create_project"]["annotations"]["idempotentHint"] is True
         check_direct_sql_over_mcp(http)
+        check_create_failure_over_mcp(http)
         assert tools["preview_project"]["annotations"]["readOnlyHint"] is True
         with TemporaryDirectory() as directory, patch("extractor1c.infrastructure.skill_catalog.SKILL_ROOT", Path(directory)):
             user_skill = Path(directory) / ".user-skills" / "company-rules"

@@ -46,6 +46,7 @@ extractor1c list_projects --base-id erp --json
 | `project_name` | `--project-name` | строка | обязательно | Точное имя проекта из `list_projects`. |
 | `table_name` | `--table-name` | строка | `""` | Ограничить сводку выбранной таблицей приёмника. |
 | `base_id` | `--base-id` | строка | по ситуации | Значение `baseId` из `list_bases`. Укажите явно, если доступно несколько баз и нет базы по умолчанию. |
+| `include_guid_fields` | `--include-guid-fields` | флаг | `false` | Включить сопоставления GUID в сводку. |
 
 **MCP**
 
@@ -67,7 +68,8 @@ extractor1c verify_project_summary --base-id erp --project-name Курсы --jso
 
 | MCP и JSON | CLI | Тип | Требование или значение по умолчанию | Назначение |
 | --- | --- | --- | --- | --- |
-| `project_name` | `--project-name` | строка | обязательно | Точное имя проекта из `list_projects`. |
+| `project_name` | `--project-name` | строка | для проекта 1С | Точное имя проекта из `list_projects`. |
+| `row` | `--row` | объект | для шаблона DCC | Вместо имени передайте `projectId` и `rowIdentifier`. См. [схемы Kafka](#kafka-schema). |
 | `details` | `--details` | флаг | `false` | Вернуть подробный результат вместо компактной сводки. |
 | `base_id` | `--base-id` | строка | по ситуации | Значение `baseId` из `list_bases`. Укажите явно, если доступно несколько баз и нет базы по умолчанию. |
 
@@ -87,9 +89,17 @@ extractor1c verify_project --base-id erp --project-name Курсы --details --j
 
 ## preview_project
 
+Для [настройки схемы строки Kafka в шаблоне DCC](#kafka-schema) передайте структуру с `receiverSettings` в `definition`.
+
+Для CSV в S3 передавайте `s3Partitions` в определении строки или в изменении
+по `currentTableName`. См. [правила партиций и получение схемы проекта](s3-csv.md).
+
+
 **Подготовить проект или изменение строки.** Проверяет определение и готовит план. Можно передать объект 1С, группу строк, готовый запрос или изменение сохранённой строки. Для начала диалога передайте `definition` и `scenario`, для ответа на вопрос используйте выданный `reply`.
 
 Для обычного плана укажите `definition`. При использовании `scenario` выбор снимка выполняется автоматически, параметр `metadata_snapshot_id` исключите.
+
+Для одиночного объекта пропустите `tableName`, если нужно использовать настройки именования базы. При способе «Имя» MCP формирует имя по метаданным и настройкам Э1С, при `SQL` получает имя хранения. Точное имя, переданное в `tableName`, сохраняется.
 
 | MCP и JSON | CLI | Тип | Требование или значение по умолчанию | Назначение |
 | --- | --- | --- | --- | --- |
@@ -98,7 +108,8 @@ extractor1c verify_project --base-id erp --project-name Курсы --details --j
 | `scenario` | `--scenario` | объект | по ситуации | При старте задайте известные решения. Для продолжения передайте `scenarioId`, актуальную `revision` и выбранный `choice`. |
 | `base_id` | `--base-id` | строка | по ситуации | Значение `baseId` из `list_bases`. Укажите явно, если доступно несколько баз и нет базы по умолчанию. |
 
-Для MCP передайте этот объект аргументов. Для CLI сохраните его в `preview_project.json` в UTF-8.
+В примере сервер предложит варианты сегментации для объектной строки. Передайте
+объект аргументов в MCP или сохраните его в `preview_project.json` в UTF-8 для CLI.
 
 ```json
 {
@@ -106,9 +117,9 @@ extractor1c verify_project --base-id erp --project-name Курсы --details --j
   "definition": {
     "projectName": "Курсы",
     "object": "Справочник.Валюты",
-    "tableName": "currencies",
-    "segmentation": []
-  }
+    "tableName": "currencies"
+  },
+  "scenario": {"selectSegments": true}
 }
 ```
 
@@ -179,9 +190,9 @@ extractor1c get_project_plan --base-id erp --plan-id 35e23f81-5ab0-4514-a4a1-e01
 
 ## create_project
 
-**Запись.** **Сохранить новый проект.** Применяет согласованный план создания. Для SQL с `direct_sql_operations` допускается прямая передача `definition`. Для S3/Parquet, Kafka, AMQP и 1С Шины обязателен план.
+**Запись.** **Сохранить новый проект.** Применяет согласованный план создания. Для SQL с `direct_sql_operations` допускается прямая передача `definition`. Для S3 (CSV или Parquet), Kafka, AMQP и 1С Шины обязателен план.
 
-Передайте ровно один параметр из пары `plan_id` и `definition`. Прямой вызов доступен для SQL с `direct_sql_operations`. Для S3/Parquet, Kafka, AMQP и 1С Шины используйте план.
+Передайте ровно один параметр из пары `plan_id` и `definition`. Прямой вызов доступен для SQL с `direct_sql_operations`. Для S3 (CSV или Parquet), Kafka, AMQP и 1С Шины используйте план.
 
 | MCP и JSON | CLI | Тип | Требование или значение по умолчанию | Назначение |
 | --- | --- | --- | --- | --- |
@@ -206,9 +217,11 @@ extractor1c create_project --base-id erp --plan-id 35e23f81-5ab0-4514-a4a1-e013e
 
 ## update_project
 
+Для [сохранённого шаблона DCC](#kafka-schema) поддерживается структура `change.receiverSettings`. Правила ниже относятся к записи проекта через API 1С.
+
 **Запись.** **Изменить существующий проект.** Применяет согласованный план правки. Прямой SQL-вызов с `change` требует `direct_sql_operations` и свежего `expectedState`. Для `fieldChanges` требуется `field_mapping`, для смены таблицы `receiverChange` нужны `receiver_change` и план.
 
-Передайте ровно один параметр из пары `plan_id` и `change`. Прямой вызов доступен для SQL с `direct_sql_operations`. Для S3/Parquet, Kafka, AMQP и 1С Шины используйте план.
+Передайте ровно один параметр из пары `plan_id` и `change`. Прямой вызов доступен для SQL с `direct_sql_operations`. Для S3 (CSV или Parquet), Kafka, AMQP и 1С Шины используйте план.
 
 | MCP и JSON | CLI | Тип | Требование или значение по умолчанию | Назначение |
 | --- | --- | --- | --- | --- |
@@ -230,3 +243,59 @@ extractor1c update_project --base-id erp --plan-id 35e23f81-5ab0-4514-a4a1-e013e
 ```
 
 Проверьте `result.verification` и новый `stateToken` в результате. При расхождениях прочитайте проект и проверьте схему приёмника. [Изменение SQL-выгрузки](../mcp-methods.md#изменение-сохранённой-sql-выгрузки).
+
+<a id="kafka-schema"></a>
+
+## Схема Kafka в существующем шаблоне DCC
+
+Используйте транспорт DCC и одну базу для всех вызовов. Укажите UUID проекта DCC и число из поля `ИдентификаторСтроки`. У нескольких строк может быть один топик. В примерах замените идентификаторы и версии своими.
+
+**Чтение через verify_project**
+
+```json
+{"row":{"projectId":"8aff922e-a769-41ab-ae8c-55e38d00d812","rowIdentifier":7}}
+```
+
+```powershell
+extractor1c verify_project --row '{"projectId":"8aff922e-a769-41ab-ae8c-55e38d00d812","rowIdentifier":7}' --json
+```
+
+**Проверка через preview_project**
+
+Передайте в `expectedVersion` значение `version` из предыдущего ответа. Предпросмотр читает настройки и проверяет версию. При сохранении DCC проверяет схему парсером Avro.
+
+```json
+{
+  "definition": {
+    "projectId": "8aff922e-a769-41ab-ae8c-55e38d00d812",
+    "rowIdentifier": 7,
+    "expectedVersion": 3,
+    "receiverSettings": {
+      "valueSubject": "orders-value",
+      "valueSchemaType": "AVRO",
+      "valueSchema": "{\"type\":\"record\",\"name\":\"Order\",\"fields\":[{\"name\":\"id\",\"type\":\"long\"}]}"
+    },
+    "triggerUpdate": false
+  }
+}
+```
+
+Сохраните этот JSON в `preview.json`.
+
+```powershell
+extractor1c preview_project --input preview.json --json
+```
+
+**Запись через update_project**
+
+Передайте возвращённый `planId` как `plan_id`. Для новой операции создайте UUID, для повтора сохраните прежний.
+
+```json
+{"plan_id":"fb33cabc-39d2-48f3-9542-c4e466e72b14","operation_id":"432acb73-0c31-4609-ac87-f73924640680"}
+```
+
+```powershell
+extractor1c update_project --plan-id fb33cabc-39d2-48f3-9542-c4e466e72b14 --operation-id 432acb73-0c31-4609-ac87-f73924640680 --json
+```
+
+Вместо `plan_id` можно передать в `change` содержимое `definition`. Указывайте только изменяемые поля в `receiverSettings`. В результате проверьте `result.new_version` и `result.update.triggered`. Для отправки задачи Update укажите `triggerUpdate: true`. По умолчанию меняется только шаблон DCC. При изменении привязки DCC обнуляет ID и версию схемы. Команда не регистрирует схему в Schema Registry.

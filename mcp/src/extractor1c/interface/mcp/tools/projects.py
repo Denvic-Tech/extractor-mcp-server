@@ -8,7 +8,7 @@ from typing import Any
 
 from pydantic import Field
 
-from ....application import project_preview, project_reading
+from ....application import project_preview, project_reading, row_schema
 from ....application import project_scenarios
 from ....application.errors import ApplicationError
 from ....application.responses import preview_response
@@ -38,23 +38,36 @@ def list_projects() -> Any:
 
 @threaded_tool(annotations=READ)
 @base_tool
-def verify_project(project_name: str, details: bool = False) -> Any:
-    """Read a compact project summary and short state token; details includes all fields."""
-    return project_reading.verify_project_summary(CONTEXT, project_name, details=details)
+def verify_project(project_name: str | None = None, details: bool = False, *,
+                   row: row_schema.DccProjectRow | None = None) -> Any:
+    """Read a 1C project by name, or pass row={projectId,rowIdentifier} for saved DCC Kafka settings."""
+    if row is not None:
+        if project_name is not None:
+            raise ApplicationError("Specify either project_name or row")
+        return row_schema.read(CONTEXT, row)
+    if project_name is None:
+        raise ApplicationError("Specify project_name or row")
+    return project_reading.verify_project_summary(CONTEXT, project_name, details=details, include_guid_fields=True)
 
 
 @threaded_tool(annotations=READ)
 @base_tool
-def verify_project_summary(project_name: str, table_name: str = "") -> Any:
-    """Read a compact project summary with a short scoped state token."""
-    return project_reading.verify_project_summary(CONTEXT, project_name, table_name)
+def verify_project_summary(project_name: str, table_name: str = "", include_guid_fields: bool = False) -> Any:
+    """Read a project summary and a short scoped state token; opt in to GUID mappings."""
+    return project_reading.verify_project_summary(
+        CONTEXT, project_name, table_name, include_guid_fields=include_guid_fields,
+    )
 
 
 @threaded_tool(annotations=READ)
 @base_tool
-def preview_project(definition: ProjectPreview | None = None, metadata_snapshot_id: str | None = None,
+def preview_project(definition: ProjectPreview | row_schema.DccSchemaUpdate | None = None, metadata_snapshot_id: str | None = None,
                     scenario: ScenarioInput | None = None) -> Any:
-    """Preview a native plan, or save scenario choices and return the next existing tool call."""
+    """Preview a native project, a DCC row receiverSettings patch or a scenario choice."""
+    if isinstance(definition, row_schema.DccSchemaUpdate):
+        if metadata_snapshot_id is not None or scenario is not None:
+            raise ApplicationError("DCC template settings require only definition")
+        return row_schema.preview(CONTEXT, definition)
     if scenario is not None:
         if metadata_snapshot_id is not None:
             raise ApplicationError("Scenario metadata is resolved in the selected base; do not override its snapshot")
@@ -125,6 +138,6 @@ def create_project(plan_id: str | None = None, operation_id: str = Field(...), *
 @threaded_tool(annotations=WRITE, forbid_unknown=True)
 @base_tool
 def update_project(plan_id: str | None = None, operation_id: str = Field(...), *,
-                   change: ProjectChange | None = None) -> Any:
-    """Apply a SQL change with expectedState or an approved update plan."""
+                   change: ProjectChange | row_schema.DccSchemaUpdate | None = None) -> Any:
+    """Apply an approved plan, a SQL change with expectedState or DCC receiverSettings with expectedVersion."""
     return _write_project("update", plan_id, operation_id, change)

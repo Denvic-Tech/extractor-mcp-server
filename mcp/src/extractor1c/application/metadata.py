@@ -4,14 +4,18 @@
 живые методы EPA. Автоматического перехода между маршрутами нет.
 """
 import re
-from typing import Any
+from typing import Any, Literal
 
+from ..domain.decisions import graph_choices
+from ..domain.identifiers import FIELD_PATH
 from ..domain.metadata.requests import DescribeObjectRequest
-from ..domain.paging import list_payload, page
+from ..domain.paging import bounded_page, list_payload, page
 from .capabilities import require_capabilities
 from .errors import ApplicationError
 from .ports import AppContext, CallApi
 from .reference_graph import analyze_reference_graph
+
+GraphView = Literal["summary", "choices", "edges", "tree"]
 
 
 def search_metadata(call_api: CallApi, query: str = "", kinds: list[str] | None = None,
@@ -52,7 +56,7 @@ def describe_object_page(call_api: CallApi, object_name: str, name_filter: str =
         if not isinstance(raw, dict):
             continue
         field = {
-            key: raw.get(key) for key in ("name", "synonym", "type", "types", "kind", "metadataTargets")
+            key: raw.get(key) for key in ("name", "synonym", "type", "types", "kind", "metadataTargets", "use")
             if key in raw
         }
         if folded and folded not in str(field.get("name", "")).casefold():
@@ -64,6 +68,13 @@ def describe_object_page(call_api: CallApi, object_name: str, name_filter: str =
     result = page(filtered, cursor, limit)
     result["object"] = object_name
     source_fields = [field for field in fields if isinstance(field, dict)]
+    # Прямой API возвращает массив полей. Правило табличной части относится
+    # ко всей странице, даже если фильтр исключил все строки.
+    section_uses = {field["tabularSectionUse"] for field in source_fields
+                    if field.get("tabularSectionUse") in ("ForItem", "ForFolder", "ForFolderAndItem")}
+    # Если источник прислал разные правила для одной части, выбирать одно из них нельзя.
+    if len(section_uses) == 1:
+        result["use"] = section_uses.pop()
     result["metadataEnriched"] = (
         all("metadataTargets" in field for field in source_fields) if source_fields else True
     )
@@ -95,6 +106,7 @@ def describe_fields(ctx: AppContext, object_name: str, name_filter: str, referen
     """Компактная страница полей объекта с точными целями ссылок."""
     try:
         if ctx.transport == "dcc":
+            # DCC уже разделяет use реквизита и правило самой табличной части.
             return ctx.read_snapshot("fields", snapshot_id, params={
                 "object": object_name, "name_filter": name_filter, "reference_only": reference_only,
                 "cursor": cursor, "limit": limit})
@@ -122,19 +134,88 @@ def count_source_rows(ctx: AppContext, object_name: str) -> dict[str, Any]:
 
 def reference_graph(ctx: AppContext, object_name: str, expand_paths: list[str] | None, max_depth: int,
                     max_nodes: int, max_edges: int, include_tabular_sections: bool,
-                    account_scope: dict | None, snapshot_id: str | None) -> Any:
+                    account_scope: dict | None, snapshot_id: str | None, *, focus_path: str | None = None) -> Any:
     """Исходящие ссылки объекта. Область счетов читается только живыми методами EPA."""
     try:
         if ctx.transport == "dcc" and account_scope is None:
             return ctx.read_snapshot("reference-graph", snapshot_id, body={
-                "object": object_name, "expand_paths": expand_paths or [], "max_depth": max_depth,
+                "object": object_name, "expand_paths": [focus_path] if focus_path else expand_paths or [],
+                "max_depth": max_depth,
                 "max_nodes": max_nodes, "max_edges": max_edges,
                 "include_tabular_sections": include_tabular_sections})
         if snapshot_id is not None:
             raise ValueError("snapshot_id requires DCC snapshot graph without live account_scope")
         return analyze_reference_graph(
             ctx.call, object_name, expand_paths, max_depth, max_nodes, max_edges,
-            include_tabular_sections, account_scope,
+            include_tabular_sections, account_scope, focus_path=focus_path,
         )
+    except ValueError as exc:
+        raise ApplicationError(str(exc)) from None
+
+
+def _matches_path(candidate: str, path: str) -> bool:
+    return candidate == path or path.startswith(candidate + ".") or candidate.rpartition(".")[0] == path
+
+
+def _tree_branch(nodes: list[dict], path: str) -> list[dict]:
+    return [
+        {**node, "children": _tree_branch(node.get("children", []), path)}
+        for node in nodes if _matches_path(node.get("path") or "", path)
+    ]
+
+
+def reference_graph_page(
+    ctx: AppContext, object_name: str, expand_paths: list[str] | None, max_depth: int,
+    max_nodes: int, max_edges: int, include_tabular_sections: bool,
+    account_scope: dict | None, snapshot_id: str | None, *, view: GraphView,
+    path: str | None, cursor: int, limit: int, max_response_chars: int,
+) -> dict[str, Any]:
+    """Return one bounded representation and preserve the backend completeness flags."""
+    try:
+        page([], cursor, limit)
+        if max_response_chars < 1:
+            raise ValueError("max_response_chars must be positive")
+        if path is not None and (len(path) > 512 or not re.fullmatch(FIELD_PATH, path) or expand_paths):
+            raise ValueError("Use one valid relative path without expand_paths")
+        if account_scope is not None and (view != "tree" or path is not None):
+            raise ValueError("account_scope requires view='tree' without path")
+        if view == "summary":
+            if path is not None or expand_paths:
+                raise ValueError("Use view='choices', 'edges' or 'tree' to expand paths")
+            source = describe_fields(ctx, object_name, "", False, cursor, limit, snapshot_id)
+            items = [
+                {key: field[key] for key in ("name", "type", "types", "kind", "use") if key in field}
+                | {"referenceCount": len(field["metadataTargets"])
+                   if isinstance(field.get("metadataTargets"), list) else None}
+                for field in source["items"]
+            ]
+            total = source["total"]
+        else:
+            source = reference_graph(
+                ctx, object_name, expand_paths, max_depth, max_nodes, max_edges,
+                include_tabular_sections, account_scope, snapshot_id, focus_path=path,
+            )
+            if view == "tree":
+                branches = source["tree"]["children"]
+                values = _tree_branch(branches, path) if path is not None else branches
+            else:
+                key = "choices" if view == "choices" else "edges"
+                values = graph_choices(source)[key] if view == "choices" else source[key]
+                if path is not None:
+                    values = [item for item in values if _matches_path(item.get("path") or "", path)]
+            window = page(values, cursor, limit)
+            items, total = window["items"], window["total"]
+        warnings = list_payload(source, "warnings") + list_payload(source, "objectWarnings")
+        enriched = source.get("metadataEnriched")
+        context = {
+            "object": object_name, "view": view,
+            "sourceComplete": source.get("complete", enriched is True and not warnings),
+            "sourceTruncated": source.get("truncated", False),
+            "warningCount": len(warnings),
+        }
+        for key in ("snapshotId", "metadataEnriched", "virtualTable", "use", "tabularSectionUses"):
+            if key in source:
+                context[key] = source[key]
+        return bounded_page(items, cursor, total, context, max_response_chars)
     except ValueError as exc:
         raise ApplicationError(str(exc)) from None

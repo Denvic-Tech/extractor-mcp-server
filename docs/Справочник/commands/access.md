@@ -60,6 +60,8 @@ extractor1c list_skills --json
 | --- | --- | --- | --- | --- |
 | `skill_id` | `--skill-id` | строка | обязательно | Точный `id` из `skills`. |
 | `document` | `--document` | строка | `"SKILL.md"` | Путь из `documents` с разделителем `/`. |
+| `section` | `--section` | строка | по ситуации | Точный текст уникального заголовка Markdown без символов `#`. |
+| `if_sha256` | `--if-sha256` | строка | по ситуации | Хеш ранее полученного документа или раздела. При совпадении вернётся `notModified: true` без текста. |
 
 **MCP**
 
@@ -73,7 +75,7 @@ extractor1c list_skills --json
 extractor1c get_skill --skill-id extractor1c --document SKILL.md --json
 ```
 
-Ответ содержит `id`, `document` и текст `content`. Сначала прочитайте `SKILL.md`, затем [правила работы с проектами](../../../mcp/skills/extractor1c/references/10-mcp-projects.md). При ошибке пути перечитайте `list_skills`.
+Без проверки хеша ответ содержит `id`, `document` и текст `content`. Сначала прочитайте `SKILL.md`, затем [правила работы с проектами](../../../mcp/skills/extractor1c/references/10-mcp-projects.md). При ошибке пути перечитайте `list_skills`.
 
 ## list_bases
 
@@ -102,17 +104,18 @@ extractor1c list_bases --json
 | MCP и JSON | CLI | Тип | Требование или значение по умолчанию | Назначение |
 | --- | --- | --- | --- | --- |
 | `base_id` | `--base-id` | строка | по ситуации | Значение `baseId` из `list_bases`. Укажите явно, если доступно несколько баз и нет базы по умолчанию. |
+| `expected_transport` | `--expected-transport` | строка | по ситуации | Ожидаемый маршрут `direct_http` или `dcc`. Требует `base_id`. [Общий параметр команд базы](../mcp-methods.md#настройки-выбранной-базы). |
 
 **MCP**
 
 ```json
-{"base_id":"erp"}
+{"base_id":"erp","expected_transport":"direct_http"}
 ```
 
 **CLI**
 
 ```powershell
-extractor1c readiness --base-id erp --json
+extractor1c readiness --route web --base-id erp --expected-transport direct_http --json
 ```
 
 Проверьте `ready`, `operationStore`, `mcpVersion`, `expectedOneCMethodsVersion`, `oneCMethodsVersion`, `oneCCapabilities` и `connectionCount`. Доступ из 1С к конкретной таблице проверяется отдельно. [Совместимость](../mcp-server.md).
@@ -137,7 +140,9 @@ extractor1c readiness --base-id erp --json
 extractor1c get_extractor_settings --base-id erp --json
 ```
 
-Из `settings` берите значения, включая явные `false` и пустые строки. В DCC проверьте `source.timestamp`. Для настроек конкретного проекта используйте `verify_project`.
+Из `settings` берите значения, включая явные `false` и пустые строки.
+Для поля `СпособИменованияОбъектов` MCP возвращает `Имя`, если в исходных настройках пришла пустая строка.
+В DCC проверьте `source.timestamp`. Для настроек конкретного проекта используйте `verify_project`.
 
 ## list_connections
 

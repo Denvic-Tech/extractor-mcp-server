@@ -9,11 +9,13 @@ from pydantic import (
 )
 
 from ..identifiers import (
-    BOUNDED_LATIN_NAME, BOUNDED_NAME, FIELD_PATH, FIELD_PATH_PATTERN, NAME, NAME_PATTERN, OBJECT_NAME_PATTERN,
+    BOUNDED_NAME, COLUMN_NAME_PATTERN, FIELD_PATH, FIELD_PATH_PATTERN, NAME, NAME_PATTERN, OBJECT_NAME_PATTERN,
     QUALIFIED_NAME_PATTERN, TABLE_NAME_PATTERN, UUID, has_control_characters,
 )
 from ..metadata.requests import ObjectRequest
 from ..requests import StrictRequest
+from .iceberg import IcebergReceiverSettings
+from .s3 import S3RowSettings
 
 
 class ProjectName(StrictRequest):
@@ -134,11 +136,14 @@ class QueryParameter(StrictRequest):
         return self
 
 
-class ProjectDefinition(ObjectRequest, ProjectName, ProjectConnection):
+class ProjectDefinition(ObjectRequest, ProjectName, ProjectConnection, IcebergReceiverSettings, S3RowSettings):
     # У полного Query нет обязательного объекта привязки. Для объектного источника
     # и Query с сегментацией непустой object проверяется ниже.
     object: str = Field(default="", pattern=OBJECT_NAME_PATTERN, max_length=512)
-    tableName: str = Field(pattern=TABLE_NAME_PATTERN, max_length=100)
+    tableName: str | None = Field(
+        default=None, pattern=TABLE_NAME_PATTERN, max_length=100,
+        description="Physical receiver name. Omit in a single-object preview to use the Extractor naming settings.",
+    )
     segment: Literal["", "День", "Месяц", "Первые две буквы", "По значению"] = ""
     segmentation: list[Segmentation] | None = Field(default=None, max_length=500)
     periodicity: Literal["", "Час", "День", "Неделя", "Месяц", "Квартал", "Полугодие", "Период",
@@ -149,6 +154,13 @@ class ProjectDefinition(ObjectRequest, ProjectName, ProjectConnection):
     columnNames: dict[str, str] = Field(default_factory=dict)
     includeGuids: StrictBool | None = None
     includeMetadataTypes: StrictBool | None = None
+    inheritExtractorSettings: StrictBool | None = Field(
+        default=None, description="Apply the database's presentation and field exclusion settings.",
+    )
+    includeExcludedFields: list[str] = Field(
+        default_factory=list, max_length=500,
+        description="Explicitly selected source paths that the user approved despite a name mask; type exclusions still apply.",
+    )
     maxItemsPerBatch: StrictInt = Field(default=0, ge=0, le=1000000)
     selectedFields: list[str] = Field(default_factory=list, max_length=500)
     rowSettings: RowSettings | None = None
@@ -189,6 +201,9 @@ class ProjectDefinition(ObjectRequest, ProjectName, ProjectConnection):
 
     @model_validator(mode="after")
     def segment_matches(self):
+        if self.tableName is None and ("tableName" in self.model_fields_set
+                                       or self.inheritExtractorSettings is False or self.queryText is not None):
+            raise ValueError("Specify tableName or omit it for a preview using Extractor naming settings")
         if "rowSettings" in self.model_fields_set and self.rowSettings is None:
             raise ValueError("rowSettings must be omitted or a nonempty object")
         if (self.rowSettings is not None and self.rowSettings.queueBatchSize is not None
@@ -218,34 +233,42 @@ class ProjectDefinition(ObjectRequest, ProjectName, ProjectConnection):
         payload = handler(self)
         if self.queryText is not None and not self.object:
             payload.pop("object", None)
-        for key in ("queryText", "queryParameterNames", "queryParameters", "includeGuids", "includeMetadataTypes"):
+        for key in ("tableName", "queryText", "queryParameterNames", "queryParameters", "includeGuids",
+                    "includeMetadataTypes", "inheritExtractorSettings"):
             if getattr(self, key) is None:
                 payload.pop(key, None)
         # Старые EPA используют закрытую схему: новый пустой ключ им не отправляем.
         if not self.columnNames:
             payload.pop("columnNames", None)
+        if not self.includeExcludedFields:
+            payload.pop("includeExcludedFields", None)
         if self.segmentation is not None:
             payload.pop("segment", None)
             payload.pop("segmentField", None)
         # EPA трактует переданную пустую строку как неизвестную периодичность.
         if not self.periodicity:
             payload.pop("periodicity", None)
+        if "s3Partitions" not in self.model_fields_set:
+            payload.pop("s3Partitions", None)
         if self.rowSettings is None:
             payload.pop("rowSettings", None)
         elif (self.rowSettings.queueBatchSize is not None
               and "maxItemsPerBatch" not in self.model_fields_set):
             payload.pop("maxItemsPerBatch", None)
-        return payload
+        return self._iceberg_payload(payload)
 
     def valid_mapping_fields(self):
-        identifier = BOUNDED_LATIN_NAME
         field_path = FIELD_PATH
         if any(len(name) > 512 or not re.fullmatch(field_path, name) for name in self.selectedFields):
             raise ValueError("Invalid selected field")
         if len(set(self.selectedFields)) != len(self.selectedFields):
             raise ValueError("Duplicate selected fields")
+        if self.includeExcludedFields and (self.inheritExtractorSettings is not True
+                                           or not set(self.includeExcludedFields).issubset(self.selectedFields)
+                                           or len(set(self.includeExcludedFields)) != len(self.includeExcludedFields)):
+            raise ValueError("includeExcludedFields requires inherited settings and unique explicitly selected fields")
         if len(self.guidColumnNames) > 200 or any(
-            not re.fullmatch(field_path, source) or not re.fullmatch(identifier, target)
+            not re.fullmatch(field_path, source) or len(target) > 100 or not re.fullmatch(COLUMN_NAME_PATTERN, target)
             for source, target in self.guidColumnNames.items()
         ):
             raise ValueError("Invalid GUID column mapping")
@@ -253,7 +276,7 @@ class ProjectDefinition(ObjectRequest, ProjectName, ProjectConnection):
             raise ValueError("Duplicate GUID column names")
         if len(self.columnNames) > 500 or any(
             len(source) > 512 or not re.fullmatch(field_path, source)
-            or not re.fullmatch(identifier, target)
+            or len(target) > 100 or not re.fullmatch(COLUMN_NAME_PATTERN, target)
             for source, target in self.columnNames.items()
         ):
             raise ValueError("Invalid column mapping")
@@ -271,7 +294,9 @@ def require_consistent_rows(project_name: str, connection_name: str, rows: list[
     names = {name for name in [connection_name, *(row.connectionName for row in rows)] if name}
     if len(names) > 1 or any(row.projectName != project_name for row in rows):
         raise ValueError("Rows must share project and connection")
-    tables = [row.tableName.casefold() for row in rows]
+    if any(row.tableName is None for row in rows):
+        raise ValueError("Preview each native storage name separately before constructing multiple rows")
+    tables = [row.tableName.casefold() for row in rows if row.tableName is not None]
     if len(set(tables)) != len(tables):
         raise ValueError("Duplicate target tables")
 

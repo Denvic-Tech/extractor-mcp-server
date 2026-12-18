@@ -60,6 +60,28 @@ def test_mcp_fields_preserve_characteristics_from_old_platform(monkeypatch):
     assert calls[0][:2] == ("fields", SNAPSHOT)
 
 
+def test_usage_in_mcp_and_cli_snapshot(monkeypatch, capsys):
+    import json
+
+    from extractor1c import mcp_server as server
+    from extractor1c.infrastructure.targets import Target
+    from extractor1c.interface import console
+
+    owner = "Справочник.Тест"
+    uses = {owner + ".Строки": "ForFolder"}
+    payload = page(items=[{"name": "Код", "type": "String", "use": "ForFolderAndItem"}],
+                   total=1, tabularSectionUses=uses)
+    target = Target(settings(), BASE, "identity")
+    monkeypatch.setattr(server.runtime, "resolve_target", lambda *args: target)
+    monkeypatch.setattr(server.runtime, "_read_dcc_metadata", lambda *args, **kwargs: payload)
+    result = server.describe_object_fields(owner, snapshot_id=SNAPSHOT, base_id=BASE)
+    assert result["tabularSectionUses"] == uses and result["items"][0]["use"] == "ForFolderAndItem"
+    assert console.main(["describe_object_fields", "--object", owner, "--base-id", BASE,
+                         "--snapshot-id", SNAPSHOT, "--details", "--json"]) == 0
+    detailed = json.loads(capsys.readouterr().out)
+    assert detailed["tabularSectionUses"] == uses and detailed["items"] == result["items"]
+
+
 def test_graph_snapshot_is_in_body_as_required_by_dcc():
     api, session = client(page(nodes=[], edges=[], tree={}, complete=False, truncated=True))
     api.read(BASE, "reference-graph", snapshot_id=SNAPSHOT, body={"object": "Документ.ЗаказКлиента"})

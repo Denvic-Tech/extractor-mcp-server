@@ -6,22 +6,28 @@
 разделён на три ветви: сопоставление полей, настройки строки и изменения,
 которым нужен приёмник.
 """
+import re
 from typing import Any
+from uuid import uuid4
 
-from ..domain.identifiers import is_uuid
 from ..domain.epa.capabilities import PublishedEpa
+from ..domain.identifiers import TABLE_NAME_PATTERN, is_uuid
 from ..domain.projects.changes import (
     ProjectFieldMappingChange, ProjectPreview, ProjectReceiverRepair, ProjectRowChange, ProjectRowSettingsChange,
-    ProjectUpdate, ProjectReceiverChange,
+    ProjectUpdate, ProjectReceiverChange, ProjectPartitionChange,
 )
 from ..domain.projects.definition import GroupProjectDefinition, ProjectDefinition, RowSettings
+from ..domain.projects.naming import name_from_metadata
 from ..domain.projects.payloads import (
-    matches_field_mapping_row, uses_column_names, uses_dotted_field_addition, uses_query_source,
+    matches_field_mapping_row, project_definition_rows, uses_column_names, uses_dotted_field_addition,
+    uses_iceberg_receiver, uses_project_creation_defaults, uses_query_source,
+    uses_s3_partitions,
 )
 from ..domain.projects.summaries import preview_summary
 from .capabilities import project_settings_payload, require_capabilities
 from .connections import resolve_project_connection
-from .errors import ApplicationError
+from .errors import ApplicationError, GatewayError
+from .extractor_settings import NAMING_MODE_KEY, read_settings
 from .ports import AppContext
 from .state_tokens import PREFIX, resolve_state, short_token
 
@@ -30,22 +36,69 @@ def preview_project_definition(ctx: AppContext, definition: ProjectPreview,
                                metadata_snapshot_id: str | None = None) -> Any:
     """Resolve receiver and store the exact approved native preview input once."""
     raw_payload = definition.model_dump(exclude_none=True)
+    if uses_iceberg_receiver(raw_payload):
+        require_capabilities(ctx.call, "iceberg_projects")
     if isinstance(definition, ProjectReceiverChange):
         return _preview_receiver_change(ctx, raw_payload)
     if isinstance(definition, ProjectFieldMappingChange):
         return _preview_field_mapping(ctx, definition, raw_payload)
+    required = []
+    epa = None
+    native_name = False
+    if isinstance(definition, ProjectDefinition) and definition.tableName is None:
+        if ctx.transport != "dcc":
+            epa = require_capabilities(ctx.call, "extractor_settings")
+        naming_settings = read_settings(ctx, epa=epa)["settings"]
+        naming_mode = naming_settings.get(NAMING_MODE_KEY)
+        if naming_mode == "Имя":
+            try:
+                raw_payload["tableName"] = name_from_metadata(definition.object, naming_settings)
+            except ValueError as exc:
+                raise ApplicationError(str(exc)) from exc
+        elif naming_mode == "SQL":
+            native_name = True
+        else:
+            raise ApplicationError("Extractor object naming mode is missing or unknown; specify tableName")
+    explicit_inheritance = uses_project_creation_defaults(raw_payload)
+    if (explicit_inheritance or native_name) and ctx.transport == "dcc":
+        definitions = project_definition_rows(raw_payload)
+        if any(row.get("inheritExtractorSettings") is False or row.get("includeExcludedFields") for row in definitions):
+            raise ApplicationError("DCC uses the Extractor defaults and does not accept field exclusion overrides")
+        required.append("project_creation_defaults_inherited")
+        for row in definitions:
+            row.pop("inheritExtractorSettings", None)
+    elif explicit_inheritance:
+        required.append("project_creation_defaults")
+    elif native_name:
+        required.append("project_creation_defaults_inherited")
     rows = raw_payload.get("rows", [raw_payload.get("definition", raw_payload)])
     uses_row_settings = isinstance(definition, ProjectRowSettingsChange) or any(
         "rowSettings" in row for row in rows
     )
-    required = []
+    if uses_s3_partitions(raw_payload):
+        required.append("s3_csv_partitions_preview")
     if uses_query_source(raw_payload):
         required.append("query_sources")
     if uses_column_names(raw_payload):
         required.append("column_names")
     if uses_row_settings:
         required.append("row_settings")
-    epa = require_capabilities(ctx.call, *required) if required else None
+    if required:
+        epa = require_capabilities(ctx.call, *required, epa=epa)
+    if isinstance(definition, ProjectPartitionChange):
+        preview = ctx.call("projects/preview", _resolve(ctx, raw_payload))
+        if not isinstance(preview, dict) or preview.get("projectName") != definition.projectName:
+            raise ApplicationError("Invalid S3 partition preview")
+        result = {"approved": False, "action": "update", "summary": preview, "planId": None}
+        if (preview.get("stateMatches") is not True or preview.get("conflict") is not False
+                or preview.get("approved") is not True or preview.get("blockers")):
+            return result
+        if (preview.get("currentTableName") != definition.currentTableName
+                or not is_uuid(preview.get("projectRef"))
+                or preview.get("s3Partitions") != raw_payload["s3Partitions"]):
+            raise ApplicationError("S3 partition preview does not match the requested row or levels")
+        plan = ctx.operations.create_plan("update", raw_payload, preview, ctx.plan_ttl_seconds)
+        return {**result, "approved": True, "planId": plan.plan_id, "expiresAt": plan.expires_at}
     if isinstance(definition, ProjectRowSettingsChange):
         return _preview_row_settings(ctx, definition, raw_payload)
     return _preview_with_receiver(ctx, definition, raw_payload, rows, uses_row_settings, metadata_snapshot_id, epa)
@@ -170,7 +223,38 @@ def _preview_with_receiver(ctx: AppContext, definition: ProjectPreview, raw_payl
     # Keep the exact legacy or inherited settings agreed in this preview
     # when the client later applies the plan.
     payload = project_settings_payload(payload, ctx.call, epa)
-    preview = ctx.call("projects/preview", _resolve(ctx, payload))
+    automatic_name = isinstance(definition, ProjectDefinition) and definition.tableName is None
+    computed_name = raw_payload.get("tableName") if automatic_name else None
+    native_name = automatic_name and computed_name is None
+    storage_name = None
+    if native_name and ctx.transport == "dcc":
+        # Для DCC имя обязательно даже в запросе предпросмотра. Имя первого
+        # запроса служит только для чтения подсказки и в план не попадает.
+        probe = {**payload, "tableName": f"mcp_{uuid4().hex[:20]}"}
+        suggested = ctx.call("projects/preview", _resolve(ctx, probe))
+        storage_name = suggested.get("nativeStorageName") if isinstance(suggested, dict) else None
+        if (not isinstance(storage_name, str) or len(storage_name) > 100
+                or not re.fullmatch(TABLE_NAME_PATTERN, storage_name)):
+            raise ApplicationError("Native API did not return a valid storage table name; no plan was created")
+        payload["tableName"] = storage_name
+    resolved_payload = _resolve(ctx, payload)
+    try:
+        preview = ctx.call("projects/preview", resolved_payload)
+    except GatewayError as exc:
+        if computed_name is None or exc.status != 422:
+            raise
+        raise GatewayError(f"Calculated tableName {computed_name!r} was refused; {exc}",
+                           status=exc.status, code=exc.code, error_id=exc.error_id) from None
+    if computed_name is not None and (not isinstance(preview, dict) or preview.get("table") != computed_name):
+        raise ApplicationError("Native preview did not confirm the calculated tableName; no plan was created")
+    if native_name:
+        table = preview.get("table") if isinstance(preview, dict) else None
+        if storage_name is not None and table != storage_name:
+            raise ApplicationError("Native preview returned a different storage table name; no plan was created")
+        if not isinstance(table, str) or len(table) > 100 or not re.fullmatch(TABLE_NAME_PATTERN, table):
+            raise ApplicationError("Native API did not return a valid storage table name; no plan was created")
+        payload["tableName"] = table
+        rows[0]["tableName"] = table
     if repair and (not isinstance(preview, dict)
                    or preview.get("receiverRepair") != definition.receiverRepair
                    or preview.get("textColumns") != definition.textColumns
@@ -185,6 +269,18 @@ def _preview_with_receiver(ctx: AppContext, definition: ProjectPreview, raw_payl
         preview, allow_existing_table=isinstance(definition, (ProjectRowChange, ProjectReceiverRepair)),
         repair_missing_table=repair,
     )
+    if uses_s3_partitions(payload):
+        if (not isinstance(preview, dict) or preview.get("approved") is not True or preview.get("blockers")
+                or preview.get("projectName") != definition.projectName
+                or ("expectedState" in payload and preview.get("stateMatches") is not True)):
+            summary["approved"] = False
+        if summary["approved"]:
+            for row in rows:
+                if "s3Partitions" in row:
+                    matches = [item.get("s3Partitions") for item in summary["rows"]
+                               if item["table"] == row["tableName"]]
+                    if matches != [row["s3Partitions"]]:
+                        raise ApplicationError("S3 partition preview did not confirm the requested levels")
     action = "create" if isinstance(definition, (ProjectDefinition, GroupProjectDefinition)) else "update"
     summary["connectionName"] = selection["connectionName"]
     result = {"approved": summary["approved"], "action": action, "summary": summary,

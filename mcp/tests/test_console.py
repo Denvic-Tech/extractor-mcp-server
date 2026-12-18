@@ -49,6 +49,17 @@ def test_cli_rejects_bad_input_before_base_selection(data, tmp_path, monkeypatch
     assert json.loads(output.err)["error"]
 
 
+def test_cli_graph_view_checks_transport_before_base_lookup(tmp_path, monkeypatch, capsys):
+    config = tmp_path / ".env"
+    config.write_text("", encoding="utf-8")
+    monkeypatch.setattr(runtime, "resolve_target", lambda *_: pytest.fail("unexpected base lookup"))
+    args = ["analyze_reference_graph", "--object", "Справочник.Валюты", "--view", "summary",
+            "--env-file", str(config), "--route", "web", "--base-id", "demo", "--expected-transport", "dcc"]
+    assert console.main(args) == 1
+    assert "Requested transport=dcc" in json.loads(capsys.readouterr().err)["error"]
+    assert runtime._local_settings.get() is None
+
+
 def test_cli_rejects_repeated_target():
     with pytest.raises(SystemExit) as exc:
         console.main(["--exec", "--base-id", "one", "--base-id", "two"])

@@ -128,6 +128,13 @@ def _select(state: dict, selected: str | list[str]) -> None:
         state["stage"] = "after_write"
     elif stage == "initialization_not_applicable":
         state.update(initialize=False, initializationDone=True, stage="after_write")
+    elif stage == "external_resources_confirmation":
+        action = state.pop("externalResourcesAction")
+        if values == ["yes"]:
+            state[action + "ConfirmedPlan"] = state[action + "Plan"]
+            state["stage"] = "after_write"
+        else:
+            state["stage"] = "cancelled"
     elif stage == "expired_plan":
         if values == ["cancel"]:
             state["stage"] = "cancelled"
@@ -177,6 +184,11 @@ def _run(ctx: AppContext, state: dict[str, Any]) -> dict[str, Any]:
                                   else "update_project", state["planId"]):
                     break
                 result = state["lastResult"]
+                if isinstance(result, dict) and result.get("ok") is False:
+                    state.update(stage="blocked", decision=failure_decision(result.get("code")))
+                    state["nextCall"] = {"tool": "get_operation_status",
+                                         "arguments": {"operation_id": state["writeOperation"]}}
+                    break
                 if not isinstance(result, dict) or not is_uuid(result.get("projectRef")):
                     state.update(stage="blocked", decision=failure_decision("SAVED_PROJECT_IDENTITY_UNCONFIRMED"))
                     break
@@ -291,7 +303,8 @@ def _yes_no(state: dict, stage: str, question: str) -> None:
     _ask(state, stage, question, [{"id": "yes", "label": "Да"}, {"id": "no", "label": "Нет"}])
 
 
-def _operation(ctx: AppContext, state: dict, key: str, tool: str, plan_id: str) -> bool:
+def _operation(ctx: AppContext, state: dict, key: str, tool: str, plan_id: str,
+               *, confirm_external_resources: bool = False) -> bool:
     operation = state.setdefault(key + "Operation", str(uuid4()))
     try:
         status = operation_status.operation_status(ctx, operation)
@@ -311,7 +324,10 @@ def _operation(ctx: AppContext, state: dict, key: str, tool: str, plan_id: str) 
                 state["nextCall"] = {"tool": "get_operation_status",
                                      "arguments": {"operation_id": plan.operation_id}}
                 return False
-            state["nextCall"] = {"tool": tool, "arguments": {"plan_id": plan_id, "operation_id": operation}}
+            arguments = {"plan_id": plan_id, "operation_id": operation}
+            if confirm_external_resources:
+                arguments["confirm_external_resources"] = True
+            state["nextCall"] = {"tool": tool, "arguments": arguments}
             return False
         raise
     if status["status"] != "completed":
@@ -328,7 +344,7 @@ def _operation(ctx: AppContext, state: dict, key: str, tool: str, plan_id: str) 
     # The immutable operation journal owns full native results and snapshots.
     # A dialogue needs only the identity, verification and execution outcome.
     state["lastResult"] = ({key: native[key] for key in (
-        "projectRef", "verification", "taskId", "launchStatus", "status", "blockers", "code", "message")
+        "ok", "projectRef", "verification", "taskId", "launchStatus", "status", "blockers", "code", "message")
                            if key in native} if isinstance(native, dict) else None)
     return True
 
@@ -337,6 +353,14 @@ def _launch(ctx: AppContext, state: dict, action: str) -> bool:
     key = action + "Plan"
     if key not in state:
         preview = execution.preview_execution(ctx, state["projectGuid"], action)
+        if preview.get("confirmationRequired") is True:
+            state[key] = preview["planId"]
+            state["externalResourcesAction"] = action
+            effect = "инициализацию очереди" if action == "initialization" else "выгрузку"
+            project = preview["summary"].get("projectName") or state["projectGuid"]
+            _yes_no(state, "external_resources_confirmation",
+                    f"{preview['warning']} Подтвердить разовую {effect} проекта «{project}»?")
+            return False
         if preview.get("approved") is not True:
             blockers = preview.get("summary", {}).get("blockers", [])
             if action == "initialization" and blockers and all(code == "NO_ENABLED_QUEUE_ROWS" for code in blockers):
@@ -347,10 +371,13 @@ def _launch(ctx: AppContext, state: dict, action: str) -> bool:
                 state.update(stage="blocked", decision=failure_decision(
                     blockers[0] if blockers and isinstance(blockers[0], str) else None),
                     nativeBlockers=blockers)
+                if "warning" in preview:
+                    state["diagnostic"] = preview["warning"]
             return False
         state[key] = preview["planId"]
     tool = "initialize_project_queue" if action == "initialization" else "start_project_export"
-    if not _operation(ctx, state, action, tool, state[key]):
+    if not _operation(ctx, state, action, tool, state[key],
+                      confirm_external_resources=state.get(action + "ConfirmedPlan") == state[key]):
         return False
     launch = state["lastResult"]
     if not isinstance(launch, dict) or not is_uuid(launch.get("taskId")):

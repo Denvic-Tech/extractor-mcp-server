@@ -4,8 +4,9 @@ from typing import Literal
 
 from pydantic import Field, SerializerFunctionWrapHandler, StrictBool, model_serializer, model_validator
 
-from ..identifiers import BOUNDED_LATIN_NAME, FIELD_PATH_PATTERN, LATIN_NAME_PATTERN, TABLE_NAME_PATTERN
+from ..identifiers import COLUMN_NAME_PATTERN, FIELD_PATH_PATTERN, TABLE_NAME_PATTERN
 from ..requests import StrictRequest
+from .s3 import S3PartitionPatch
 from .definition import (
     GroupProjectDefinition, ProjectConnection, ProjectDefinition, ProjectName, RowSettings, require_consistent_rows,
 )
@@ -48,21 +49,29 @@ class ProjectRowChange(ProjectName):
     """
 
     expectedState: str = Field(min_length=1, max_length=524288)
-    currentTableName: str = Field(pattern=LATIN_NAME_PATTERN, max_length=100)
+    currentTableName: str = Field(pattern=TABLE_NAME_PATTERN, max_length=100)
     definition: ProjectDefinition
 
     @model_validator(mode="after")
     def consistent_definition(self):
         if self.definition.projectName != self.projectName:
             raise ValueError("Definition must use the existing project")
+        if self.definition.tableName is None:
+            raise ValueError("Specify tableName when replacing an existing row")
+        if self.definition.inheritExtractorSettings is not None:
+            raise ValueError("Creation defaults are for new rows; keep the saved mapping when editing an existing row")
         return self
+
+
+class ProjectPartitionChange(ProjectName, S3PartitionPatch):
+    expectedState: str = Field(min_length=1, max_length=524288)
 
 
 class ProjectRowSettingsChange(ProjectName):
     """Patch saved row attributes without rebuilding mappings or receiver DDL."""
 
     expectedState: str = Field(min_length=1, max_length=524288)
-    currentTableName: str = Field(pattern=LATIN_NAME_PATTERN, max_length=100)
+    currentTableName: str = Field(pattern=TABLE_NAME_PATTERN, max_length=100)
     rowSettings: RowSettings
 
 
@@ -93,7 +102,7 @@ class FieldMappingChange(StrictRequest):
 
     source: str = Field(min_length=1, max_length=512,
                         pattern=FIELD_PATH_PATTERN)
-    target: str | None = Field(default=None, pattern=LATIN_NAME_PATTERN, max_length=100)
+    target: str | None = Field(default=None, pattern=COLUMN_NAME_PATTERN, max_length=100)
     noExport: StrictBool | None = None
     add: Literal[True] | None = None
 
@@ -124,7 +133,7 @@ class ProjectFieldMappingChange(ProjectName):
     """Patch one saved row without rebuilding its source or mapping."""
 
     expectedState: str = Field(min_length=1, max_length=524288)
-    currentTableName: str | None = Field(default=None, pattern=LATIN_NAME_PATTERN, max_length=100)
+    currentTableName: str | None = Field(default=None, pattern=TABLE_NAME_PATTERN, max_length=100)
     rowIdentifier: int | None = Field(default=None, strict=True, gt=0)
     fieldChanges: list[FieldMappingChange] = Field(min_length=1, max_length=500)
 
@@ -153,7 +162,7 @@ class ProjectReceiverRepair(ProjectName):
     """Repair one absent MySQL receiver; never accept SQL or native templates."""
 
     expectedState: str = Field(min_length=1, max_length=524288)
-    currentTableName: str = Field(pattern=LATIN_NAME_PATTERN, max_length=100)
+    currentTableName: str = Field(pattern=TABLE_NAME_PATTERN, max_length=100)
     receiverRepair: Literal["create_missing_mysql"]
     textColumns: list[str] = Field(
         min_length=1, max_length=50,
@@ -162,9 +171,9 @@ class ProjectReceiverRepair(ProjectName):
 
     @model_validator(mode="after")
     def valid_text_columns(self) -> "ProjectReceiverRepair":
-        if any(not re.fullmatch(BOUNDED_LATIN_NAME, name)
+        if any(len(name) > 100 or not re.fullmatch(COLUMN_NAME_PATTERN, name)
                for name in self.textColumns):
-            raise ValueError("TEXT columns must be saved Latin receiver identifiers")
+            raise ValueError("TEXT columns must be saved receiver identifiers")
         if len({name.casefold() for name in self.textColumns}) != len(self.textColumns):
             raise ValueError("Duplicate TEXT column")
         return self
@@ -173,6 +182,6 @@ class ProjectReceiverRepair(ProjectName):
 # Project-level and row-level changes share the same public preview/update
 # operations; the closed union still validates each concrete payload strictly.
 ProjectChange = (ProjectUpdate | ProjectRowsAppend | ProjectRowChange | ProjectReceiverRepair
-                 | ProjectRowSettingsChange | ProjectFieldMappingChange | ProjectReceiverChange)
+                 | ProjectRowSettingsChange | ProjectFieldMappingChange | ProjectReceiverChange | ProjectPartitionChange)
 ProjectPreview = (ProjectDefinition | GroupProjectDefinition | ProjectRowsAppend | ProjectRowChange
-                  | ProjectReceiverRepair | ProjectRowSettingsChange | ProjectFieldMappingChange | ProjectReceiverChange)
+                  | ProjectReceiverRepair | ProjectRowSettingsChange | ProjectFieldMappingChange | ProjectReceiverChange | ProjectPartitionChange)

@@ -190,6 +190,7 @@ def _added_field_sources(result: dict[str, Any]) -> dict[str, list[str]]:
 
 def confirm_saved(
     payload: dict[str, Any], saved: dict[str, Any], *, update_result: dict[str, Any] | None = None,
+    creation_preview: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Compare requested properties to live saved state, never to a requested echo."""
     checked = []
@@ -272,6 +273,8 @@ def confirm_saved(
                             for g in settings.get("grouping", []) if g.get("enabled") is True), key=repr)
             expected = sorted(expected, key=repr)
             compare("segmentation", expected, actual)
+        if "s3Partitions" in definition:
+            compare("s3Partitions", definition["s3Partitions"], row.get("s3Partitions"))
         for key, expected in definition.get("rowSettings", {}).items():
             compare("rowSettings." + key, expected, row.get("rowSettings", {}).get("saved", {}).get(key))
         fields = row.get("fields", [])
@@ -281,9 +284,23 @@ def confirm_saved(
             for source, target in definition.get(key, {}).items():
                 mapping = [f for f in fields if f.get("source") == source]
                 compare(key + "." + source, target, mapping[0].get("target") if len(mapping) == 1 else None)
-        for source in definition.get("selectedFields", []):
-            mapping = [f for f in fields if f.get("source") == source]
-            compare("selectedFields." + source, True, len(mapping) == 1 and mapping[0].get("noExport") is False)
+        preview_rows = (creation_preview or {}).get("rows", [creation_preview])
+        matching_preview = [item for item in preview_rows if isinstance(item, dict)
+                            and item.get("table") == table] if isinstance(preview_rows, list) else []
+        preview_row = matching_preview[0] if len(matching_preview) == 1 else {}
+        if definition.get("inheritExtractorSettings") is True or preview_row.get("extractorSettingsInherited") is True:
+            preview_fields = preview_row.get("fields")
+            if isinstance(preview_fields, list) and preview_fields:
+                expected = sorted((field.get("source"), field.get("target")) for field in preview_fields)
+                actual = sorted((field.get("source"), field.get("target")) for field in fields
+                                if field.get("noExport") is False)
+                compare("inheritedFieldMapping", expected, actual)
+            else:
+                unconfirmed.append("inheritedFieldMapping")
+        else:
+            for source in definition.get("selectedFields", []):
+                mapping = [f for f in fields if f.get("source") == source]
+                compare("selectedFields." + source, True, len(mapping) == 1 and mapping[0].get("noExport") is False)
         added_sources = _added_field_sources(field_result)
         for change in definition.get("fieldChanges", []):
             source = change["source"]

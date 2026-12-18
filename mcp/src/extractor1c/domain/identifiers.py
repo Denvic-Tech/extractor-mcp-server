@@ -9,8 +9,6 @@ import re
 NAME = r"[A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё_0-9]*"
 BOUNDED_NAME = r"[A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё_0-9]{0,99}"
 FIELD_PATH = NAME + r"(?:\." + NAME + r")*"
-LATIN_NAME = r"[A-Za-z_][A-Za-z0-9_]*"
-BOUNDED_LATIN_NAME = r"[A-Za-z_][A-Za-z0-9_]{0,99}"
 UUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
 VERSION = r"\d+\.\d+\.\d+"
 
@@ -19,8 +17,8 @@ QUALIFIED_NAME_PATTERN = "^" + NAME + r"\." + NAME + "$"
 OBJECT_NAME_PATTERN = "^" + NAME + r"(?:\." + NAME + r"){1,2}$"
 OBJECT_PATH_PATTERN = "^" + NAME + r"(?:\." + NAME + r")+$"
 FIELD_PATH_PATTERN = "^" + FIELD_PATH + "$"
-TABLE_NAME_PATTERN = r"^[A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё0-9_.]*$"
-LATIN_NAME_PATTERN = "^" + LATIN_NAME + "$"
+TABLE_NAME_PATTERN = r"^[A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё0-9_.-]*$"
+COLUMN_NAME_PATTERN = TABLE_NAME_PATTERN
 UUID_PATTERN = "^" + UUID + "$"
 
 

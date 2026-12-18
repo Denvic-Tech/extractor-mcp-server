@@ -1,6 +1,7 @@
 """Чтение общих настроек выбранной базы через HTTP или DCC."""
 import re
 
+from ..domain.epa.capabilities import PublishedEpa
 from .capabilities import require_capabilities
 from .errors import ApplicationError
 from .ports import AppContext
@@ -12,14 +13,15 @@ _SENSITIVE_KEY = re.compile(
     r"user|password|passwd|login|token|secret|credential|apikey|accesskey|privatekey|connectionstring"
 )
 _KEY_SEPARATORS = str.maketrans("", "", "_- ")
+NAMING_MODE_KEY = "СпособИменованияОбъектов"
 
 
-def read_settings(ctx: AppContext) -> dict:
+def read_settings(ctx: AppContext, *, epa: PublishedEpa | None = None) -> dict:
     """Вернуть настройки базы и время снимка при чтении через DCC."""
     if ctx.transport == "dcc":
         response = ctx.read_connector_settings()
         return {**settings_response(response), "source": response["source"]}
-    require_capabilities(ctx.call, "extractor_settings")
+    require_capabilities(ctx.call, "extractor_settings", epa=epa)
     return settings_response(ctx.call("settings/get", {}))
 
 
@@ -28,7 +30,10 @@ def settings_response(response: object) -> dict:
     values = response.get("settings") if isinstance(response, dict) else None
     if not isinstance(values, dict):
         raise ApplicationError("Invalid extractor settings response; settings must be an object")
-    return {"settings": _without_sensitive_keys(values)}
+    settings = _without_sensitive_keys(values)
+    if settings.get(NAMING_MODE_KEY) == "":
+        settings[NAMING_MODE_KEY] = "Имя"
+    return {"settings": settings}
 
 
 def _without_sensitive_keys(value):

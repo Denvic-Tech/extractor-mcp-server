@@ -31,7 +31,8 @@ class RuntimeContext:
 
     @property
     def transport(self) -> str:
-        return runtime._target.get().settings.transport
+        target = runtime._target.get()
+        return (target.settings if target is not None else runtime.settings()).transport
 
     @property
     def plan_ttl_seconds(self) -> int:
@@ -72,6 +73,9 @@ class RuntimeContext:
 
     def relay_operation(self, operation_id: str) -> dict[str, Any]:
         return runtime.relay_operation(operation_id)
+
+    def project_row_schema(self, project_id: str, row_id: int, **options: Any) -> dict[str, Any]:
+        return runtime.project_row_schema(project_id, row_id, **options)
 
     def read_connector_settings(self) -> dict[str, Any]:
         return runtime.read_connector_settings()

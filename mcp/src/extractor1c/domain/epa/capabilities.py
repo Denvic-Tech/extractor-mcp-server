@@ -10,7 +10,14 @@ from ..identifiers import is_version
 
 # Текст отказа для каждой возможности, без которой сценарий не начинается.
 CAPABILITY_REQUIRED = {
+    **{name: f"Selected base and route require the {name} EPA capability" for name in (
+        "s3_csv_connection_read", "s3_csv_connection_preview", "s3_csv_connection_write",
+        "s3_csv_preview", "s3_csv_metadata", "s3_csv_partitions_preview", "s3_csv_partitions_write",
+        "s3_csv_export", "s3_csv_status",
+    )},
     "extractor_settings": "Extractor settings require the extractor_settings EPA capability; update EPA",
+    "project_creation_defaults": "Project creation defaults require the project_creation_defaults EPA capability; update EPA",
+    "project_creation_defaults_inherited": "Default inheritance and storage-name discovery require the project_creation_defaults_inherited EPA capability; update EPA",
     "receiver_change": "Receiver changes require the receiver_change EPA capability; update EPA",
     "direct_sql_operations": "Direct SQL operations require the direct_sql_operations EPA capability; update EPA",
     "field_mapping": "Field mapping changes require the field_mapping EPA capability; update EPA",
@@ -19,6 +26,7 @@ CAPABILITY_REQUIRED = {
     "column_names": "Column names require the column_names EPA capability; update EPA",
     "query_sources": "Query sources require the query_sources EPA capability; update EPA",
     "row_settings": "Native row settings require the row_settings EPA capability; update EPA",
+    "iceberg_projects": "Iceberg receiver settings require the iceberg_projects EPA capability; update EPA",
     "mysql_receiver_repair": "MySQL receiver repair requires the mysql_receiver_repair EPA capability; update EPA",
     "query_diagnostics": "Query diagnostics require the query_diagnostics EPA capability; update EPA",
     "receiver_inspection": "Receiver inspection is not advertised by the selected EPA publication; update EPA",

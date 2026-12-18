@@ -34,30 +34,37 @@ def preview_project_initialization(project_guid: str) -> Any:
 def get_project_export_status(
     project_guid: str, task_id: str | None = None, include_diagnostics: StrictBool = False,
     details: StrictBool = False, wait_seconds: Annotated[StrictInt, Field(ge=0, le=30)] = 0,
+    include_s3_csv: StrictBool = False,
 ) -> Any:
     """Read task status; optionally include bounded, approximate native history.
 
+    For metadata publication and manifests use include_s3_csv with task_id and s3_csv_status.
     Diagnostics require task_id and the query_diagnostics EPA capability.
     History is not an exact task trace or typed parameter replay. Ordinary
     status remains compatible with older EPA and never consumes messages.
     """
-    return execution.export_status(CONTEXT, project_guid, task_id, include_diagnostics, details, wait_seconds)
+    return execution.export_status(CONTEXT, project_guid, task_id, include_diagnostics, details, wait_seconds,
+                                   include_s3_csv)
 
 
 @threaded_tool(annotations=WRITE, forbid_unknown=True)
 @base_tool
 def start_project_export(plan_id: str | None = None, operation_id: str = Field(...), *,
-                         project_guid: str | None = None) -> Any:
+                         project_guid: str | None = None,
+                         confirm_external_resources: StrictBool = False) -> Any:
     """Start export by SQL project GUID or an approved plan; poll the returned taskId."""
-    return _write_project("export", plan_id, operation_id, project_guid)
+    return _write_project("export", plan_id, operation_id, project_guid,
+                          confirm_external_resources=confirm_external_resources)
 
 
 @threaded_tool(annotations=WRITE, forbid_unknown=True)
 @base_tool
 def initialize_project_queue(plan_id: str | None = None, operation_id: str = Field(...), *,
-                             project_guid: str | None = None) -> Any:
+                             project_guid: str | None = None,
+                             confirm_external_resources: StrictBool = False) -> Any:
     """Initialize a SQL project by GUID or use an approved plan; poll its taskId."""
-    return _write_project("initialization", plan_id, operation_id, project_guid)
+    return _write_project("initialization", plan_id, operation_id, project_guid,
+                          confirm_external_resources=confirm_external_resources)
 
 
 @threaded_tool(annotations=READ)

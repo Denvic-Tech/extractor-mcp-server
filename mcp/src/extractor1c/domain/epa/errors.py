@@ -1,5 +1,6 @@
 """Ошибки EPA: подтверждённые отказы до записи и безопасная публичная диагностика."""
 import json
+import re
 from typing import Any
 
 from ..identifiers import is_uuid
@@ -16,6 +17,7 @@ LICENSE_ERRORS = {
 
 PREWRITE_ERRORS = {
     **LICENSE_ERRORS,
+    "S3_CONNECTION_STATE_CHANGED": (409, "S3 settings changed; preview the connection again."),
     "PROJECT_ALREADY_EXISTS": (409, "A project with this name already exists. Open it or choose another name."),
     "PROJECT_CREATE_BUSY": (409, "Project creation lock could not be acquired; no project or receiver changes were made. Inspect error details before retry."),
     "DIRECT_SQL_RECEIVER_REQUIRED": (422, "Direct operations require a native SQL receiver; use preview for message receivers."),
@@ -42,6 +44,12 @@ PUBLIC_API_ERRORS = {
     "QUERY_SELECTED_ENTITY_NOT_FOUND": "The selected metadata entity was not found in the query source.",
     "QUERY_SELECTED_ENTITY_AMBIGUOUS": "The selected metadata entity matches more than one source.",
     "SOURCE_CHANGE_NOT_SUPPORTED": "This operation cannot change the saved source of the project row.",
+    "SELECTED_FIELD_EXCLUDED_BY_SETTINGS": "An explicitly selected field matches a name exclusion.",
+    "SELECTED_FIELD_TYPE_EXCLUDED_BY_SETTINGS": "An explicitly selected field has no allowed types.",
+    "SEGMENT_FIELD_EXCLUDED_BY_SETTINGS": "The extractor settings exclude a required segmentation field.",
+    "EXCLUDED_FIELD_OVERRIDE_INVALID": "A name-exclusion override must match an explicitly selected source field.",
+    "NATIVE_STORAGE_TABLE_NAME_UNAVAILABLE": "The native storage table name is unavailable for this source.",
+    "NATIVE_STORAGE_TABLE_PREVIEW_REQUIRED": "Obtain a preview with the native storage name before creating the project.",
     "OPERATION_FAILED": "1C operation failed; verify project and receiver state before retry",
     **{code: "Field mapping change failed; verify saved mapping and receiver schema before retry"
        for code in (
@@ -112,6 +120,9 @@ CODE_ADVICE = {
     "CONNECTION_NOT_FOUND": "Use list_connections to find an available connection.",
     "PROJECT_NOT_FOUND": "Use list_projects on the same base and verify the project name and id.",
     "PROJECT_CHANGED": "Use verify_project_summary and run a fresh preview before retrying.",
+    "SELECTED_FIELD_EXCLUDED_BY_SETTINGS": "Remove the field, or obtain explicit user approval for that path before passing includeExcludedFields to preview_project.",
+    "NATIVE_STORAGE_TABLE_NAME_UNAVAILABLE": "Verify the Extractor naming mode and source, or specify a confirmed physical tableName.",
+    "NATIVE_STORAGE_TABLE_PREVIEW_REQUIRED": "Call preview_project and use its plan_id.",
     "SCHEDULE_STATE_CHANGED": "Use get_project_schedule and run preview_project_schedule again.",
     "EXPORT_TASK_NOT_FOUND": "Use get_project_export_status on the same project and confirm the task id.",
     "EXPORT_TASK_STATE_CHANGED": "Use get_project_export_status before preparing a fresh cancellation preview.",
@@ -202,6 +213,44 @@ class ProjectsApiError(RuntimeError):
                 **(self.error_details or {})}
 
 
+_HIDDEN_FRAGMENT = "[REDACTED]"
+_SENSITIVE_FIELD = re.compile(
+    r"(?i)\b(?:password|passphrase|passwd|пароль|pwd|(?:(?:access|refresh|auth)[_ -]?)?token|токен|api[_ -]?key|"
+    r"(?:client[_ -]?)?secret|секрет|authorization|cookie|connection[_ ]string|строка (?:подключения|соединения)|"
+    r"dsn|server|host|database|user(?:name| id)?|uid|srvr|ref|usr|логин|"
+    r"фио|full[_ -]?name|email|e-mail|почта|телефон|phone|паспорт|снилс|"
+    r"query parameters|параметры запроса|payload|request body|тело запроса)\b[\"']?[ \t]*[:=]"
+    r"|\b(?:bearer|basic)[ \t]+(?=[A-Za-z0-9+/_.-]{8,})"
+)
+_SENSITIVE_LINE = re.compile(
+    r"(?i)://|[\w.+-]+@[\w.-]+|\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"
+    r"|(?:\+7|\+8)[ \t(]*\d{3}[ \t)-]*\d{3}[ \t-]*\d{2}[ \t-]*\d{2}"
+)
+
+
+def _mask_native_error_details(text: str) -> str:
+    """Keep diagnostic lines and the prefix before a sensitive assignment or credential."""
+    safe_lines = []
+    for line in text.split("\n"):
+        if "-----BEGIN" in line and "PRIVATE KEY-----" in line:
+            safe_lines.append(_HIDDEN_FRAGMENT)
+            break
+        secret = _SENSITIVE_FIELD.search(line)
+        if secret:
+            prefix = line[:secret.start()]
+            if prefix.endswith(('"', "'")):
+                prefix = prefix[:-1]
+            safe_lines.append(_HIDDEN_FRAGMENT if _SENSITIVE_LINE.search(prefix) else prefix + _HIDDEN_FRAGMENT)
+            value = line[secret.end():].strip()
+            if (not value or (value.startswith(("{", "[")) and not value.endswith(("}", "]")))
+                    or any(value.count(quote) % 2 for quote in ('"', "'"))):
+                # Continuation boundaries are unknown for multiline values.
+                break
+        else:
+            safe_lines.append(_HIDDEN_FRAGMENT if _SENSITIVE_LINE.search(line) else line)
+    return "\n".join(safe_lines)
+
+
 def public_error_details(result: Any) -> dict[str, str | bool] | None:
     """Accept explicit EPA diagnostics, hiding sensitive text before truncation."""
     if not isinstance(result, dict):
@@ -211,6 +260,10 @@ def public_error_details(result: Any) -> dict[str, str | bool] | None:
     truncated = result.get("errorDetailsTruncated")
     if not isinstance(text, str) or type(redacted) is not bool or type(truncated) is not bool:
         return None
+    if result.get("errorDetailsFormat") == "masked_native_v1":
+        safe = _mask_native_error_details(text)
+        return {"errorDetails": safe[:4000], "errorDetailsRedacted": redacted or safe != text,
+                "errorDetailsTruncated": truncated or len(text) > 4000 or len(safe) > 4000}
     lower = " ".join(text.casefold().split())
     markers = (
         "password", "пароль", "pwd", "token", "токен", "apikey", "api_key",
@@ -251,9 +304,11 @@ def public_api_error(status: int, result: Any, default_message: str, *,
 
 class DccOperationPending(ProjectsApiError):
     """Waiting expired or submission outcome is unknown; resume the same ID."""
-    def __init__(self, operation_id: str, task_id: str | None = None):
+    def __init__(self, operation_id: str, task_id: str | None = None,
+                 last_error: ProjectsApiError | None = None):
         self.operation_id = operation_id
         self.task_id = task_id
+        self.last_error = last_error
         super().__init__(202, "DCC operation pending; query the same operation ID before retry")
 
 
@@ -268,6 +323,8 @@ def upstream_failure(route: str, status: int, result: Any, default_message: str)
     known = PREWRITE_ERRORS.get(code) if isinstance(code, str) else None
     if known is not None and status == known[0] and result.get("writeApplied") is False:
         allowed = LICENSED_WRITE_ROUTES if code in LICENSE_ERRORS else GUARDED_WRITE_ROUTES
+        if code == "S3_CONNECTION_STATE_CHANGED":
+            allowed = {"connections/s3/set"}
         if route in allowed:
             diagnostic = public_api_error(status, result, known[1], route=route)
             return ProjectsApiError(status, known[1], code=code, write_applied=False,

@@ -30,13 +30,14 @@ def project_rows(state: dict[str, Any]) -> list[dict[str, Any]]:
             "disabled": state.get("disabled"),
             "fields": state.get("fields", []),
             "sourceSettings": state.get("sourceSettings", {}),
+            **({"s3Partitions": state["s3Partitions"]} if "s3Partitions" in state else {}),
             **({"rowSettings": state["rowSettings"]} if "rowSettings" in state else {}),
         }]
     return []
 
 
 def summarize_project(state: dict[str, Any], project_name: str,
-                      table_name: str = "") -> dict[str, Any]:
+                      table_name: str = "", *, include_guid_fields: bool = True) -> dict[str, Any]:
     """Компактная сводка сохранённого проекта без крупного токена состояния."""
     rows = project_rows(state)
     if table_name:
@@ -46,16 +47,19 @@ def summarize_project(state: dict[str, Any], project_name: str,
         fields = list_payload(row.get("fields", []), "fields", "items")
         guid_fields = [
             {"source": field.get("source"), "target": field.get("target"), "type": field.get("type")}
-            for field in fields if isinstance(field, dict) and field.get("type") in {"UUID", "uniqueidentifier"}
+            for field in fields
+            if isinstance(field, dict) and isinstance(field.get("type"), str)
+            and field["type"].casefold() in {"uuid", "uniqueidentifier"}
         ]
         settings = row.get("sourceSettings") if isinstance(row.get("sourceSettings"), dict) else {}
         summaries.append({
             "source": row.get("source"),
             "table": row.get("table"),
             "disabled": row.get("disabled", False),
+            **({"s3Partitions": row["s3Partitions"]} if "s3Partitions" in row else {}),
             **({"rowSettings": row["rowSettings"]} if "rowSettings" in row else {}),
             "fieldCount": len(fields),
-            "guidFields": guid_fields,
+            **({"guidFields": guid_fields} if include_guid_fields else {"guidFieldCount": len(guid_fields)}),
             "grouping": settings.get("grouping", []),
             "maxItemsPerBatch": settings.get("maxItemsPerBatch", 0),
             # Группировки не задают роль: читаем отдельные флаги маппинга; старый API явно отмечаем.
@@ -118,6 +122,7 @@ def preview_summary(value: Any, allow_existing_table: bool = False,
             "tableExists": bool(row.get("tableExists")),
             "projectTableExists": bool(row.get("projectTableExists")),
             "sourceSettings": compact_settings,
+            **({"s3Partitions": row["s3Partitions"]} if "s3Partitions" in row else {}),
             **({"rowSettings": row["rowSettings"]} if "rowSettings" in row else {}),
         })
     # Изменение существующей строки закономерно находит её проект и таблицу.

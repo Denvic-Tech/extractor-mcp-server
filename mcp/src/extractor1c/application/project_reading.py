@@ -9,14 +9,15 @@ from .ports import AppContext
 from .responses import project_response
 
 # Планы этих действий хранят ответ 1С как есть: у них нет строк и полей проекта.
-_PLAIN_PREVIEW_ACTIONS = frozenset({"schedule", "export", "initialization", "cancel"})
+_PLAIN_PREVIEW_ACTIONS = frozenset({"schedule", "export", "initialization", "cancel", "s3_connection"})
 
 
 def verify_project_summary(ctx: AppContext, project_name: str, table_name: str = "", *,
-                           details: bool = False) -> dict[str, Any]:
+                           details: bool = False, include_guid_fields: bool = False) -> dict[str, Any]:
     """Read one native state and return its scoped token and selected projection."""
     return project_response(ctx, ctx.call("projects/verify", {"projectName": project_name}),
-                            project_name, details=details, table_name=table_name)
+                            project_name, details=details, table_name=table_name,
+                            include_guid_fields=include_guid_fields)
 
 
 def project_plan(ctx: AppContext, plan_id: str, cursor: int = 0, limit: int = 100,
@@ -26,14 +27,15 @@ def project_plan(ctx: AppContext, plan_id: str, cursor: int = 0, limit: int = 10
         plan = ctx.operations.get_plan(plan_id)
         if plan.operation_id:
             return {"planId": plan.plan_id, "action": plan.action, "operationId": plan.operation_id,
-                    "summary": plan.preview if plan.is_direct else preview_summary(plan.preview),
+                    "summary": plan.preview if plan.is_direct or plan.action == "s3_connection" or "dccRowSchema" in plan.payload else preview_summary(plan.preview),
                     "decision": {"status": "consumed", "blockers": ["PLAN_CONSUMED"],
                                  "nextAction": "get_operation_status"}}
         if plan.is_direct:
             return {"planId": plan.plan_id, "action": plan.action,
                     "summary": plan.preview, "operationId": plan.operation_id,
                     "decision": {"status": "operation_record", "nextAction": "get_operation_status"}}
-        if plan.action in _PLAIN_PREVIEW_ACTIONS or "receiverChange" in plan.payload:
+        if (plan.action in _PLAIN_PREVIEW_ACTIONS or "receiverChange" in plan.payload or "dccRowSchema" in plan.payload
+                or ("currentTableName" in plan.payload and "s3Partitions" in plan.payload)):
             return {"planId": plan.plan_id, "action": plan.action,
                     "expiresAt": plan.expires_at, "summary": plan.preview,
                     "decision": plan_decision(plan.preview)}

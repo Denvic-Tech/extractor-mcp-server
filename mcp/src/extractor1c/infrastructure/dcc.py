@@ -53,12 +53,12 @@ class DccClient:
             self.token = None
             headers = {**kwargs["headers"], **self._headers()}
             return self._request(method, path, _retry_auth=False, **{**kwargs, "headers": headers})
+        if not 200 <= response.status_code < 300:
+            raise ProjectsApiError(response.status_code, "DCC request rejected; verify operation state before retry")
         try:
             data = response.json()
         except ValueError:
             raise ProjectsApiError(502, "Invalid DCC response") from None
-        if not 200 <= response.status_code < 300:
-            raise ProjectsApiError(response.status_code, "DCC request rejected; verify operation state before retry")
         if isinstance(data, dict) and (data.get("success") is False or data.get("error") is not None):
             raise ProjectsApiError(502, "DCC returned an unsuccessful response")
         return data
@@ -73,6 +73,32 @@ class DccClient:
             if not isinstance(self.token, str) or not self.token:
                 raise ProjectsApiError(502, "DCC login returned no access token")
         return {"Authorization": "Bearer " + self.token, "Accept": "application/json"}
+
+    def project_row_schema(self, base_id: str, project_id: str, row_id: int, *,
+                           changes: dict | None = None, operation_id: str | None = None,
+                           trigger_update: bool = False) -> dict:
+        """Только фиксированный REST-ресурс DCC. Повтор PATCH сохраняет ключ идемпотентности."""
+        if type(row_id) is not int or row_id < 1:
+            raise ValueError("Invalid row_id")
+        path = f"/v2/projects/{UUID(project_id)}/rows/{row_id}/schema"
+        params = {"connector_id": str(UUID(base_id))}
+        if changes is None:
+            result = self._request("GET", path, params=params, headers=self._headers())
+        else:
+            key = str(UUID(operation_id or ""))
+            params["trigger_update"] = str(trigger_update).lower()
+            result = self._request("PATCH", path, params=params, json=changes,
+                                   headers={**self._headers(), "Idempotency-Key": key})
+        data = result.get("data") if isinstance(result, dict) else None
+        version = "version" if changes is None else "new_version"
+        if not isinstance(data, dict) or data.get("row_id") != row_id or type(data.get(version)) is not int:
+            raise ProjectsApiError(502, "Invalid DCC row schema response")
+        if changes is not None:
+            update = (result.get("meta") or {}).get("update")
+            if not isinstance(update, dict) or type(update.get("triggered")) is not bool:
+                raise ProjectsApiError(502, "Missing DCC update status")
+            return {**data, "update": update}
+        return data
 
     def list_bases(self):
         result, seen, offset = [], set(), 0
@@ -161,7 +187,7 @@ class DccClient:
             self._validate_task_identity(accepted)
         except ProjectsApiError as exc:
             if exc.status >= 500:
-                raise DccOperationPending(operation_id) from None
+                raise DccOperationPending(operation_id, last_error=exc) from None
             raise
         if on_accepted is not None:
             # Persist the accepted task before the first GET. A process crash
@@ -175,7 +201,7 @@ class DccClient:
                     raise ProjectsApiError(502, "DCC operation task identity changed")
             except ProjectsApiError as exc:
                 if exc.status >= 500:
-                    raise DccOperationPending(operation_id, accepted["task_id"]) from None
+                    raise DccOperationPending(operation_id, accepted["task_id"], last_error=exc) from None
                 raise
             try:
                 ready, result = operation_result(state, route)

@@ -6,6 +6,8 @@
 from typing import Any
 
 from ....application import metadata
+from ....application.errors import ApplicationError
+from ....application.metadata import GraphView
 from ....domain.decisions import field_choices, graph_choices
 from ..context import CONTEXT
 from ..registry import READ, base_tool, threaded_tool
@@ -60,13 +62,26 @@ def analyze_reference_graph(object: str, expand_paths: list[str] | None = None,
                             max_edges: int = 2000,
                             include_tabular_sections: bool = True,
                             account_scope: dict | None = None,
-                            snapshot_id: str | None = None, details: bool = False) -> Any:
+                            snapshot_id: str | None = None, details: bool = False, *,
+                            view: GraphView | None = None, path: str | None = None,
+                            cursor: int = 0, limit: int = 50, max_response_chars: int | None = None) -> Any:
     """Find outgoing references and dotted snowflake paths for any 1C entity.
 
     Expand selected paths and nonperiodic information registers. Skip periodic
     registers. Discover document tabular sections with the updated 1C API.
-    Return exact polymorphic branches, join hints, cycles and explicit limits.
+    Use view='summary' for fields and counts, or choose 'choices', 'edges' or 'tree'.
+    Explicit views are paged and bounded by max_response_chars (default 12000).
+    Without a view, details=True returns the compatible full graph.
     """
+    if view is not None or path is not None or cursor != 0 or limit != 50 or max_response_chars is not None:
+        if details:
+            raise ApplicationError("Use details or a paged view, not both")
+        return metadata.reference_graph_page(
+            CONTEXT, object, expand_paths, max_depth, max_nodes, max_edges,
+            include_tabular_sections, account_scope, snapshot_id,
+            view=view or ("edges" if path is not None else "summary"), path=path, cursor=cursor, limit=limit,
+            max_response_chars=12000 if max_response_chars is None else max_response_chars,
+        )
     result = metadata.reference_graph(
         CONTEXT, object, expand_paths, max_depth, max_nodes, max_edges,
         include_tabular_sections, account_scope, snapshot_id,

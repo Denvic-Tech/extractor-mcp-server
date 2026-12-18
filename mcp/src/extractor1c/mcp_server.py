@@ -47,6 +47,9 @@ from .interface.mcp.tools.projects import (  # noqa: F401
     preview_project, preview_project_properties, preview_project_template, update_project,
     validate_project_template, verify_project, verify_project_summary,
 )
+from .interface.mcp.tools.s3_csv import (  # noqa: F401
+    get_s3_csv_connection, preview_s3_csv, preview_s3_csv_connection, set_s3_csv_connection,
+)
 from .interface.mcp.tools.schedules import (  # noqa: F401
     get_project_schedule, preview_project_schedule, set_project_schedule,
 )

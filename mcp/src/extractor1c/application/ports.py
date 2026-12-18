@@ -95,5 +95,8 @@ class AppContext(Protocol):
     def relay_operation(self, operation_id: str) -> dict[str, Any]:
         """Состояние операции в DCC по её исходному идентификатору."""
 
+    def project_row_schema(self, project_id: str, row_id: int, **options: Any) -> dict[str, Any]:
+        """Прочитать или изменить одну строку сохранённого шаблона через DCC."""
+
     def read_connector_settings(self) -> dict[str, Any]:
         """Последние настройки, переданные Экстрактором в выбранный коннектор DCC."""

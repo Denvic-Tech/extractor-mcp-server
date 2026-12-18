@@ -7,7 +7,7 @@ import uuid
 
 from .errors import OperationStoreError
 
-Action = Literal["create", "update", "schedule", "export", "initialization", "cancel"]
+Action = Literal["create", "update", "schedule", "export", "initialization", "cancel", "s3_connection"]
 
 # Прямая SQL-операция хранится тем же журналом; предпросмотра у неё не было.
 DIRECT_ACTIONS = frozenset({"create", "update", "export", "initialization"})

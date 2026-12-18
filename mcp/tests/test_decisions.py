@@ -175,6 +175,26 @@ def test_project_property_readback_does_not_require_selecting_a_group_row():
     assert result["status"] == "matched" and result["differences"] == []
 
 
+def test_inherited_mapping_verifies_active_columns_against_the_preview():
+    request = {"tableName": "Currencies", "inheritExtractorSettings": True,
+               "selectedFields": ["Код", "ОсновнаяВалюта"]}
+    code = {"source": "Код", "target": "code"}
+    preview = {"table": "Currencies", "fields": [code]}
+    saved = {"table": "Currencies", "fields": [
+        {**code, "noExport": False},
+        {"source": "ОсновнаяВалюта", "target": "mainCurrency", "noExport": True},
+    ]}
+
+    assert confirm_saved(request, saved, creation_preview=preview)["status"] == "matched"
+    assert confirm_saved(request, saved)["status"] == "partial"
+    default_request = {key: value for key, value in request.items() if key != "inheritExtractorSettings"}
+    default_preview = {**preview, "extractorSettingsInherited": True}
+    assert confirm_saved(default_request, saved, creation_preview=default_preview)["status"] == "matched"
+    saved["fields"][1]["noExport"] = False
+    assert confirm_saved(request, saved, creation_preview=preview)["status"] == "mismatch"
+    assert confirm_saved(default_request, saved, creation_preview=default_preview)["status"] == "mismatch"
+
+
 def test_field_readback_selects_the_requested_saved_row_identifier():
     request = {"rowIdentifier": "b", "fieldChanges": [{"source": "Name", "target": "Label"}]}
     saved = {"rows": [{"rowIdentifier": "a", "fields": []}, {

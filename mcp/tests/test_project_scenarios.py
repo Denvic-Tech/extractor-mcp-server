@@ -22,6 +22,7 @@ class Context:
         self.operations = OperationStore(path)
         self.calls = []
         self.block_initialization = False
+        self.external_resources_blocked = False
         self.project = str(uuid4())
 
     def call(self, route, body, **_):
@@ -40,6 +41,9 @@ class Context:
         if route == "projects/initialization/preview" and self.block_initialization:
             return {"approved": False, "blockers": ["NO_ENABLED_QUEUE_ROWS"]}
         if route in {"projects/initialization/preview", "projects/export/preview"}:
+            if self.external_resources_blocked:
+                return {"approved": False, "blockers": ["EXTERNAL_RESOURCES_BLOCKED"], "projectName": "P",
+                        "externalResourcesConfirmationRequired": True, "expectedProjectState": "blocked-state"}
             return {"approved": True, "expectedProjectState": "native-state"}
         if route == "projects/export/status":
             return {"status": "succeeded", "taskId": body["taskId"]}
@@ -89,6 +93,21 @@ def to_write(ctx, **decisions):
     current = choose(ctx, current, "all_fields")
     assert current["stage"] == "approve"
     return choose(ctx, current, "approve")
+
+
+def test_partial_project_write_blocks_confirmed_initialization_and_export(tmp_path):
+    ctx = Context(tmp_path / "ops.sqlite")
+    write = to_write(ctx, initialize=True, export=True)
+    record_result(ctx, write, {"ok": False, "projectRef": ctx.project, "verification": {"status": "partial"}})
+
+    result = read_scenario(ctx, write["scenarioId"])
+
+    assert result["stage"] == "blocked"
+    assert result["decision"]["retryAllowed"] is False
+    assert result["nextCall"] == {"tool": "get_operation_status", "arguments": {
+        "operation_id": write["nextCall"]["arguments"]["operation_id"],
+    }}
+    assert all(not route.startswith(("projects/initialization/", "projects/export/")) for route, _ in ctx.calls)
 
 
 def choice_id(response, label):
@@ -238,6 +257,28 @@ def test_enum_without_queue_has_explicit_recovery_and_same_export_operation(tmp_
     record_result(ctx, export, {"taskId": task, "launchStatus": "started"})
     final = read_scenario(ctx, export["scenarioId"])
     assert final["stage"] == "complete" and final["taskId"] == task
+
+
+def test_scenario_pauses_before_each_external_resources_confirmation(tmp_path):
+    ctx = Context(tmp_path / "ops.sqlite")
+    ctx.external_resources_blocked = True
+    write = to_write(ctx, initialize=True, export=True, wait=False)
+    record_result(ctx, write, {"projectRef": ctx.project, "verification": {"status": "matched"}})
+    warning = read_scenario(ctx, write["scenarioId"])
+    assert warning["stage"] == "external_resources_confirmation"
+    assert "защита копии базы" in warning["question"] and "инициализацию очереди" in warning["question"]
+    assert "nextCall" not in warning
+    assert read_scenario(ctx, warning["scenarioId"])["question"] == warning["question"]
+
+    initialization = choose(ctx, warning, "yes")
+    assert initialization["nextCall"]["tool"] == "initialize_project_queue"
+    assert initialization["nextCall"]["arguments"]["confirm_external_resources"] is True
+    record_result(ctx, initialization, {"taskId": str(uuid4()), "launchStatus": "started"})
+    warning = read_scenario(ctx, initialization["scenarioId"])
+    assert warning["stage"] == "external_resources_confirmation" and "выгрузку" in warning["question"]
+    assert "nextCall" not in warning
+    declined = choose(ctx, warning, "no")
+    assert declined["stage"] == "cancelled" and "nextCall" not in declined
 
 
 def test_uncertain_write_invites_reconciliation_without_another_write_id(tmp_path):

@@ -1,5 +1,160 @@
 {
   "$defs": {
+    "BucketLevel": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "source": {
+          "const": "field",
+          "title": "Source",
+          "type": "string"
+        },
+        "field": {
+          "maxLength": 512,
+          "pattern": "^[A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё_0-9]*(?:\\.[A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё_0-9]*)*$",
+          "title": "Field",
+          "type": "string"
+        },
+        "transform": {
+          "const": "bucket",
+          "title": "Transform",
+          "type": "string"
+        },
+        "buckets": {
+          "maximum": 65536,
+          "minimum": 2,
+          "title": "Buckets",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "source",
+        "field",
+        "transform",
+        "buckets"
+      ],
+      "title": "BucketLevel",
+      "type": "object"
+    },
+    "DateLevel": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "source": {
+          "const": "field",
+          "title": "Source",
+          "type": "string"
+        },
+        "field": {
+          "maxLength": 512,
+          "pattern": "^[A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё_0-9]*(?:\\.[A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё_0-9]*)*$",
+          "title": "Field",
+          "type": "string"
+        },
+        "transform": {
+          "enum": [
+            "year",
+            "month",
+            "week",
+            "day",
+            "hour"
+          ],
+          "title": "Transform",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "source",
+        "field",
+        "transform"
+      ],
+      "title": "DateLevel",
+      "type": "object"
+    },
+    "ExportTimeLevel": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "source": {
+          "const": "exportTime",
+          "title": "Source",
+          "type": "string"
+        },
+        "transform": {
+          "enum": [
+            "year",
+            "month",
+            "week",
+            "day",
+            "hour"
+          ],
+          "title": "Transform",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "source",
+        "transform"
+      ],
+      "title": "ExportTimeLevel",
+      "type": "object"
+    },
+    "JsonValue": {},
+    "PrefixLevel": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "source": {
+          "const": "field",
+          "title": "Source",
+          "type": "string"
+        },
+        "field": {
+          "maxLength": 512,
+          "pattern": "^[A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё_0-9]*(?:\\.[A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё_0-9]*)*$",
+          "title": "Field",
+          "type": "string"
+        },
+        "transform": {
+          "const": "prefix",
+          "title": "Transform",
+          "type": "string"
+        },
+        "length": {
+          "exclusiveMinimum": 0,
+          "title": "Length",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "name",
+        "source",
+        "field",
+        "transform",
+        "length"
+      ],
+      "title": "PrefixLevel",
+      "type": "object"
+    },
     "Segmentation": {
       "additionalProperties": false,
       "description": "One native grouping with independently selected execution roles (API 3.2.2).",
@@ -83,10 +238,107 @@
         }
       ]
     },
+    "TaskLevel": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "title": "Name",
+          "type": "string"
+        },
+        "source": {
+          "const": "taskId",
+          "title": "Source",
+          "type": "string"
+        },
+        "transform": {
+          "const": "identity",
+          "title": "Transform",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "source",
+        "transform"
+      ],
+      "title": "TaskLevel",
+      "type": "object"
+    },
     "TemplateDefinition": {
       "additionalProperties": false,
       "description": "Native metadata source, including tabular sections and virtual tables.",
       "properties": {
+        "s3Partitions": {
+          "description": "Ordered S3 CSV levels. Omit to keep them, [] clears inactive rules.",
+          "items": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/DateLevel"
+              },
+              {
+                "$ref": "#/$defs/PrefixLevel"
+              },
+              {
+                "$ref": "#/$defs/BucketLevel"
+              },
+              {
+                "$ref": "#/$defs/ExportTimeLevel"
+              },
+              {
+                "$ref": "#/$defs/TaskLevel"
+              }
+            ]
+          },
+          "title": "S3Partitions",
+          "type": "array"
+        },
+        "namespace": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Namespace"
+        },
+        "partitionSpec": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "$ref": "#/$defs/JsonValue"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Partitionspec"
+        },
+        "partitionSelection": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "$ref": "#/$defs/JsonValue"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Partitionselection"
+        },
         "connectionName": {
           "default": "",
           "maxLength": 150,
@@ -106,9 +358,9 @@
           "type": "string"
         },
         "tableName": {
-          "maxLength": 100,
-          "pattern": "^[A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё0-9_.]*$",
           "title": "Tablename",
+          "maxLength": 100,
+          "pattern": "^[A-Za-zА-Яа-яЁё_][A-Za-zА-Яа-яЁё0-9_.-]*$",
           "type": "string"
         },
         "segmentation": {
@@ -180,6 +432,26 @@
           "default": null,
           "title": "Includemetadatatypes"
         },
+        "inheritExtractorSettings": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Inheritextractorsettings"
+        },
+        "includeExcludedFields": {
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 500,
+          "title": "Includeexcludedfields",
+          "type": "array"
+        },
         "guidColumnNames": {
           "additionalProperties": {
             "type": "string"
@@ -198,7 +470,6 @@
       "required": [
         "projectName",
         "object",
-        "tableName",
         "segmentation"
       ],
       "title": "TemplateDefinition",
@@ -237,6 +508,22 @@
             "required": [
               "maxItemsPerBatch"
             ]
+          }
+        }
+      ],
+      "anyOf": [
+        {
+          "required": [
+            "tableName"
+          ]
+        },
+        {
+          "properties": {
+            "inheritExtractorSettings": {
+              "not": {
+                "const": false
+              }
+            }
           }
         }
       ]

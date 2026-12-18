@@ -49,9 +49,9 @@ extractor1c describe_object --base-id erp --object Справочник.Валю
 ## Создать проект
 
 1. Прочитайте [настройки Экстрактора](commands/access.md#get_extractor_settings) и выберите [подключение к приёмнику](commands/access.md#list_connections). Согласуйте источник, поля, таблицу и [сегментацию](project-segments.md).
-2. Для проверки вызовите [предпросмотр проекта](commands/projects.md#preview_project). Если нужно выбрать разбиение, передайте `segmentation: []` в определении одной объектной строки и `scenario: {"selectSegments": true}` рядом с `definition`. Продолжайте диалог по выданным вариантам и [проверяйте план](commands/projects.md#get_project_plan).
+2. Для проверки вызовите [предпросмотр проекта](commands/projects.md#preview_project). Для серверного выбора разбиения одной строки справочника опустите `segmentation` в её определении и передайте `scenario: {"selectSegments": true}` рядом с `definition`. Для источников, которым нужно указать сегменты в определении сразу, сначала согласуйте схему по метаданным. [Проверьте план](commands/projects.md#get_project_plan).
 3. После согласования передайте `planId` и новый UUID в [создание проекта](commands/projects.md#create_project). Для SQL с `direct_sql_operations` можно сразу передать окончательное `definition` и UUID. Для S3/Parquet, Kafka, AMQP и 1С Шины нужен план.
-4. Сверьте `result.verification`. При недоступной проверке прочитайте [сводку по проекту](commands/projects.md#verify_project_summary). Сохраните GUID созданного проекта.
+4. Сверьте `result.verification` и перечитайте [проект с подробностями](commands/projects.md#verify_project). Проверьте поля, функции, роли и колонки сегментов. Сохраните GUID созданного проекта.
 
 ## Применить шаблон
 
@@ -64,7 +64,7 @@ extractor1c describe_object --base-id erp --object Справочник.Валю
 
 1. Прочитайте [проект с подробностями](commands/projects.md#verify_project). Перенесите свежий `stateToken` в `expectedState`.
 2. Для комментария или активности подготовьте [изменение свойств](commands/projects.md#preview_project_properties). Для добавления строки, смены таблицы или изменения полей используйте [предпросмотр проекта](commands/projects.md#preview_project).
-3. Проверьте план и примените [изменение](commands/projects.md#update_project). При конфликте перечитайте состояние и пересмотрите правку. Сверьте новые настройки и схему таблицы.
+3. При добавлении строки согласуйте её [сегментацию](project-segments.md) до записи. Проверьте план и примените [изменение](commands/projects.md#update_project). При конфликте перечитайте состояние и пересмотрите правку. Перечитайте проект и сверьте новые настройки и схему таблицы.
 
 ## Запустить выгрузку
 

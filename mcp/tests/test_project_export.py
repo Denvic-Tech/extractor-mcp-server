@@ -59,6 +59,50 @@ def test_blocked_preview_does_not_create_plan(store):
         assert server.preview_project_export(GUID)["planId"] is None
 
 
+@pytest.mark.parametrize("action,preview_tool,start_tool", [
+    ("export", server.preview_project_export, server.start_project_export),
+    ("initialization", server.preview_project_initialization, server.initialize_project_queue),
+])
+def test_external_resources_warning_requires_confirmation_before_start(store, action, preview_tool, start_tool):
+    response = {
+        "approved": False, "blockers": ["EXTERNAL_RESOURCES_BLOCKED"],
+        "expectedProjectState": "blocked-project-version", "externalResourcesConfirmationRequired": True,
+    }
+    with patch.object(server.runtime, "call_api", return_value=response) as backend:
+        plan = preview_tool(GUID)
+    backend.assert_called_once_with(f"projects/{action}/preview", {"projectGuid": GUID})
+    assert plan["approved"] is False and plan["confirmationRequired"] is True
+    assert "защита копии базы" in plan["warning"]
+
+    operation = str(uuid.uuid4())
+    launch = {"launchStatus": "started", "taskId": TASK, "backgroundJobId": JOB}
+    with patch.object(server.runtime, "call_api", return_value=launch) as backend:
+        with pytest.raises(ToolError, match="Подтвердите запуск"):
+            start_tool(plan["planId"], operation)
+        with pytest.raises(ToolError, match="requires a plan_id"):
+            start_tool(project_guid=GUID, operation_id=operation, confirm_external_resources=True)
+        backend.assert_not_called()
+        assert store.get_plan(plan["planId"]).operation_id is None
+        assert start_tool(plan["planId"], operation, confirm_external_resources=True)["result"] == launch
+        assert start_tool(plan["planId"], operation, confirm_external_resources=True)["replayed"] is True
+    backend.assert_called_once_with(f"projects/{action}/start", {
+        "projectGuid": GUID, "expectedProjectState": "blocked-project-version", "externalResourcesConfirmed": True,
+    })
+
+
+@pytest.mark.parametrize("preview", [
+    {"blockers": ["EXTERNAL_RESOURCES_BLOCKED"]},
+    {"blockers": ["EXTERNAL_RESOURCES_BLOCKED", "PROJECT_ALREADY_RUNNING"],
+     "externalResourcesConfirmationRequired": True},
+])
+def test_external_resources_warning_without_confirmable_native_plan(store, preview):
+    native = {"approved": False, "expectedProjectState": "blocked-project-version", **preview}
+    with patch.object(server.runtime, "call_api", return_value=native):
+        result = server.preview_project_export(GUID)
+    assert "защита копии базы" in result["warning"]
+    assert result["confirmationRequired"] is False and result["planId"] is None
+
+
 def test_preview_binds_original_project_and_completed_launch_replays(store):
     plan_id = preview()
     plan = store.get_plan(plan_id)

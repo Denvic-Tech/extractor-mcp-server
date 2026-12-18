@@ -1,5 +1,5 @@
 {
-  "instructionsSha256": "d57121c307f04f228b4666f25fca9981a22fd37d061844c68c1e91880c32696f",
+  "instructionsSha256": "ccd506d739b432cbbdce8f17598a8bfb3285c4e342bb1875924c08ca49419332",
   "serverName": "extractor1c",
   "tools": {
     "analyze_reference_graph": {
@@ -8,19 +8,25 @@
         "idempotentHint": true,
         "readOnlyHint": true
       },
-      "description": "Find outgoing references and dotted snowflake paths for any 1C entity.\n\nExpand selected paths and nonperiodic information registers. Skip periodic\nregisters. Discover document tabular sections with the updated 1C API.\nReturn exact polymorphic branches, join hints, cycles and explicit limits.",
+      "description": "Find outgoing references and dotted snowflake paths for any 1C entity.\n\nExpand selected paths and nonperiodic information registers. Skip periodic\nregisters. Discover document tabular sections with the updated 1C API.\nUse view='summary' for fields and counts, or choose 'choices', 'edges' or 'tree'.\nExplicit views are paged and bounded by max_response_chars (default 12000).\nWithout a view, details=True returns the compatible full graph.",
       "forbidsUnknown": false,
       "parameters": [
         "account_scope",
         "base_id",
+        "cursor",
         "details",
         "expand_paths",
+        "expected_transport",
         "include_tabular_sections",
+        "limit",
         "max_depth",
         "max_edges",
         "max_nodes",
+        "max_response_chars",
         "object",
-        "snapshot_id"
+        "path",
+        "snapshot_id",
+        "view"
       ],
       "required": [
         "object"
@@ -36,6 +42,7 @@
       "forbidsUnknown": false,
       "parameters": [
         "base_id",
+        "expected_transport",
         "operation_id",
         "plan_id"
       ],
@@ -55,6 +62,7 @@
       "parameters": [
         "base_id",
         "definition",
+        "expected_transport",
         "operation_id",
         "plan_id"
       ],
@@ -73,6 +81,7 @@
       "parameters": [
         "base_id",
         "count_only",
+        "expected_transport",
         "object"
       ],
       "required": [
@@ -91,6 +100,7 @@
         "base_id",
         "cursor",
         "details",
+        "expected_transport",
         "limit",
         "name_filter",
         "object",
@@ -110,7 +120,8 @@
       "description": "Read Extractor settings live via HTTP or from the last DCC connector snapshot.",
       "forbidsUnknown": false,
       "parameters": [
-        "base_id"
+        "base_id",
+        "expected_transport"
       ],
       "required": []
     },
@@ -124,6 +135,7 @@
       "forbidsUnknown": false,
       "parameters": [
         "base_id",
+        "expected_transport",
         "snapshot_id"
       ],
       "required": []
@@ -138,6 +150,7 @@
       "forbidsUnknown": false,
       "parameters": [
         "base_id",
+        "expected_transport",
         "operation_id"
       ],
       "required": [
@@ -150,12 +163,14 @@
         "idempotentHint": true,
         "readOnlyHint": true
       },
-      "description": "Read task status; optionally include bounded, approximate native history.\n\nDiagnostics require task_id and the query_diagnostics EPA capability.\nHistory is not an exact task trace or typed parameter replay. Ordinary\nstatus remains compatible with older EPA and never consumes messages.",
+      "description": "Read task status; optionally include bounded, approximate native history.\n\nFor metadata publication and manifests use include_s3_csv with task_id and s3_csv_status.\nDiagnostics require task_id and the query_diagnostics EPA capability.\nHistory is not an exact task trace or typed parameter replay. Ordinary\nstatus remains compatible with older EPA and never consumes messages.",
       "forbidsUnknown": true,
       "parameters": [
         "base_id",
         "details",
+        "expected_transport",
         "include_diagnostics",
+        "include_s3_csv",
         "project_guid",
         "task_id",
         "wait_seconds"
@@ -176,6 +191,7 @@
         "base_id",
         "cursor",
         "details",
+        "expected_transport",
         "limit",
         "plan_id"
       ],
@@ -193,6 +209,7 @@
       "forbidsUnknown": false,
       "parameters": [
         "base_id",
+        "expected_transport",
         "project_guid"
       ],
       "required": [
@@ -210,16 +227,35 @@
       "parameters": [],
       "required": []
     },
+    "get_s3_csv_connection": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Read CSV options, metadata format and hierarchy of a shared S3 connection without credentials.",
+      "forbidsUnknown": true,
+      "parameters": [
+        "base_id",
+        "connection_name",
+        "expected_transport"
+      ],
+      "required": [
+        "connection_name"
+      ]
+    },
     "get_skill": {
       "annotations": {
         "destructiveHint": false,
         "idempotentHint": true,
         "readOnlyHint": true
       },
-      "description": "Read the full Markdown text of a project skill or one of its listed reference documents.",
+      "description": "Read a skill document or exact Markdown heading; reuse cached text if sha256 matches.",
       "forbidsUnknown": false,
       "parameters": [
         "document",
+        "if_sha256",
+        "section",
         "skill_id"
       ],
       "required": [
@@ -247,6 +283,8 @@
       "forbidsUnknown": true,
       "parameters": [
         "base_id",
+        "confirm_external_resources",
+        "expected_transport",
         "operation_id",
         "plan_id",
         "project_guid"
@@ -267,6 +305,7 @@
         "base_id",
         "checks",
         "details",
+        "expected_transport",
         "project_guid",
         "project_row_id",
         "sample_fields",
@@ -296,7 +335,8 @@
       "description": "Read live connections of all types. None: ask to configure 1C. One: use it. Many: ask and reuse the user's choice in this conversation.",
       "forbidsUnknown": false,
       "parameters": [
-        "base_id"
+        "base_id",
+        "expected_transport"
       ],
       "required": []
     },
@@ -309,7 +349,8 @@
       "description": "Read all 1C metadata objects. Prefer search_metadata for hosted clients.",
       "forbidsUnknown": false,
       "parameters": [
-        "base_id"
+        "base_id",
+        "expected_transport"
       ],
       "required": []
     },
@@ -322,7 +363,8 @@
       "description": "Read projects visible through the 1C API.",
       "forbidsUnknown": false,
       "parameters": [
-        "base_id"
+        "base_id",
+        "expected_transport"
       ],
       "required": []
     },
@@ -343,11 +385,12 @@
         "idempotentHint": true,
         "readOnlyHint": true
       },
-      "description": "Preview a native plan, or save scenario choices and return the next existing tool call.",
+      "description": "Preview a native project, a DCC row receiverSettings patch or a scenario choice.",
       "forbidsUnknown": false,
       "parameters": [
         "base_id",
         "definition",
+        "expected_transport",
         "metadata_snapshot_id",
         "scenario"
       ],
@@ -363,6 +406,7 @@
       "forbidsUnknown": false,
       "parameters": [
         "base_id",
+        "expected_transport",
         "project_guid"
       ],
       "required": [
@@ -379,6 +423,7 @@
       "forbidsUnknown": false,
       "parameters": [
         "base_id",
+        "expected_transport",
         "project_guid",
         "task_id"
       ],
@@ -397,6 +442,7 @@
       "forbidsUnknown": false,
       "parameters": [
         "base_id",
+        "expected_transport",
         "project_guid"
       ],
       "required": [
@@ -413,6 +459,7 @@
       "forbidsUnknown": false,
       "parameters": [
         "base_id",
+        "expected_transport",
         "scenario",
         "update"
       ],
@@ -430,7 +477,8 @@
       "forbidsUnknown": false,
       "parameters": [
         "base_id",
-        "change"
+        "change",
+        "expected_transport"
       ],
       "required": [
         "change"
@@ -446,11 +494,46 @@
       "forbidsUnknown": false,
       "parameters": [
         "base_id",
+        "expected_transport",
         "metadata_snapshot_id",
         "request"
       ],
       "required": [
         "request"
+      ]
+    },
+    "preview_s3_csv": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Check a saved project by projectName or a draft. Return paths and optional UTF-8 YAML/JSON with SHA-256 without writes.",
+      "forbidsUnknown": true,
+      "parameters": [
+        "base_id",
+        "expected_transport",
+        "request"
+      ],
+      "required": [
+        "request"
+      ]
+    },
+    "preview_s3_csv_connection": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "readOnlyHint": true
+      },
+      "description": "Preview shared S3 CSV options for all affected projects before applying the plan.",
+      "forbidsUnknown": true,
+      "parameters": [
+        "base_id",
+        "change",
+        "expected_transport"
+      ],
+      "required": [
+        "change"
       ]
     },
     "readiness": {
@@ -462,7 +545,8 @@
       "description": "Verify that the MCP service can reach and authenticate to the 1C API.",
       "forbidsUnknown": false,
       "parameters": [
-        "base_id"
+        "base_id",
+        "expected_transport"
       ],
       "required": []
     },
@@ -477,6 +561,7 @@
       "parameters": [
         "base_id",
         "cursor",
+        "expected_transport",
         "kinds",
         "limit",
         "query",
@@ -494,6 +579,26 @@
       "forbidsUnknown": false,
       "parameters": [
         "base_id",
+        "expected_transport",
+        "operation_id",
+        "plan_id"
+      ],
+      "required": [
+        "operation_id",
+        "plan_id"
+      ]
+    },
+    "set_s3_csv_connection": {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "readOnlyHint": false
+      },
+      "description": "Apply a confirmed shared S3 CSV connection plan once. Read the connection again after saving.",
+      "forbidsUnknown": true,
+      "parameters": [
+        "base_id",
+        "expected_transport",
         "operation_id",
         "plan_id"
       ],
@@ -512,6 +617,8 @@
       "forbidsUnknown": true,
       "parameters": [
         "base_id",
+        "confirm_external_resources",
+        "expected_transport",
         "operation_id",
         "plan_id",
         "project_guid"
@@ -526,11 +633,12 @@
         "idempotentHint": true,
         "readOnlyHint": false
       },
-      "description": "Apply a SQL change with expectedState or an approved update plan.",
+      "description": "Apply an approved plan, a SQL change with expectedState or DCC receiverSettings with expectedVersion.",
       "forbidsUnknown": true,
       "parameters": [
         "base_id",
         "change",
+        "expected_transport",
         "operation_id",
         "plan_id"
       ],
@@ -559,16 +667,16 @@
         "idempotentHint": true,
         "readOnlyHint": true
       },
-      "description": "Read a compact project summary and short state token; details includes all fields.",
+      "description": "Read a 1C project by name, or pass row={projectId,rowIdentifier} for saved DCC Kafka settings.",
       "forbidsUnknown": false,
       "parameters": [
         "base_id",
         "details",
-        "project_name"
+        "expected_transport",
+        "project_name",
+        "row"
       ],
-      "required": [
-        "project_name"
-      ]
+      "required": []
     },
     "verify_project_summary": {
       "annotations": {
@@ -576,10 +684,12 @@
         "idempotentHint": true,
         "readOnlyHint": true
       },
-      "description": "Read a compact project summary with a short scoped state token.",
+      "description": "Read a project summary and a short scoped state token; opt in to GUID mappings.",
       "forbidsUnknown": false,
       "parameters": [
         "base_id",
+        "expected_transport",
+        "include_guid_fields",
         "project_name",
         "table_name"
       ],

@@ -44,14 +44,18 @@ class ProjectReceiverInspect(ProjectExportRef):
 
 class ProjectExportStart(ProjectExportRef):
     expectedProjectState: str = Field(min_length=1, max_length=524288)
+    externalResourcesConfirmed: StrictBool | None = None
 
 
 class ProjectExportStatus(ProjectExportRef):
     taskId: str | None = Field(default=None, pattern=UUID_PATTERN)
     includeDiagnostics: StrictBool = False
+    includeS3Csv: StrictBool = False
 
     @model_validator(mode="after")
     def diagnostics_require_task(self) -> "ProjectExportStatus":
+        if self.includeS3Csv and self.taskId is None:
+            raise ValueError("S3 CSV status requires an explicit taskId")
         if self.includeDiagnostics and self.taskId is None:
             raise ValueError("Query diagnostics require an explicit taskId")
         return self
@@ -61,6 +65,8 @@ class ProjectExportStatus(ProjectExportRef):
         payload = handler(self)
         # Older EPA publications reject unknown arguments. Ordinary status must
         # retain its exact previous wire shape, even when false was explicit.
+        if not self.includeS3Csv:
+            payload.pop("includeS3Csv", None)
         if not self.includeDiagnostics:
             payload.pop("includeDiagnostics", None)
         return payload

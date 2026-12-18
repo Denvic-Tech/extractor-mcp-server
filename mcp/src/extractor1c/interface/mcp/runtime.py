@@ -62,21 +62,42 @@ def local_settings(env_file: Path, route: str | None):
 
 def settings() -> ApiSettings:
     """Вернуть настройки текущей команды CLI или перечитать настройки MCP."""
-    return _local_settings.get() or ApiSettings(_env_file=config.ENV_FILE)
+    try:
+        return _local_settings.get() or ApiSettings(_env_file=config.ENV_FILE)
+    except ValueError:
+        raise ApplicationError("Cannot read MCP connection settings; check transport configuration") from None
 
 
 def bases() -> list[dict]:
+    current = settings()
     try:
-        return list_bases(settings())
-    except (ValueError, ProjectsApiError, requests.RequestException):
-        raise ApplicationError("Cannot list bases; check transport configuration and access") from None
+        return list_bases(current)
+    except ProjectsApiError as exc:
+        raise ApplicationError(f"Cannot list bases; transport={current.transport}; HTTP {exc.status}") from None
+    except requests.RequestException as exc:
+        raise ApplicationError(f"Cannot list bases; transport={current.transport}; {type(exc).__name__}") from None
+    except ValueError:
+        raise ApplicationError(f"Cannot list bases; transport={current.transport}; check configuration and access") from None
 
 
-def select_target(base_id: str | None) -> Target:
+def select_target(base_id: str | None, expected_transport: str | None = None) -> Target:
+    current = settings()
+    transport = current.transport
+    if expected_transport is not None:
+        if expected_transport != transport:
+            raise ApplicationError(f"Requested transport={expected_transport} is unavailable on this MCP instance; "
+                                   f"configured transport={transport}. No request sent to the base.")
+        if not base_id:
+            raise ApplicationError(f"Select an explicit base_id from list_bases; transport={transport}.")
     try:
-        return resolve_target(settings(), base_id)
-    except (ValueError, ProjectsApiError, requests.RequestException):
-        raise ApplicationError("Cannot select base; call list_bases and choose an accessible base_id") from None
+        return resolve_target(current, base_id)
+    except ProjectsApiError as exc:
+        raise ApplicationError(f"Cannot select base; transport={transport}; HTTP {exc.status}") from None
+    except requests.RequestException as exc:
+        raise ApplicationError(f"Cannot select base; transport={transport}; {type(exc).__name__}") from None
+    except ValueError:
+        raise ApplicationError("Cannot select base; call list_bases and choose an accessible base_id; "
+                               f"transport={transport}") from None
 
 
 def _capability_key() -> tuple[str, str] | None:
@@ -128,28 +149,49 @@ def operation_store() -> OperationStore:
 
 def call_api(route: str, body: dict) -> Any:
     """Вызвать маршрут EPA выбранной базы; отказ 1С становится ``GatewayError``."""
-    current = settings()
+    target = _target.get()
+    transport = target.settings.transport if target is not None else "direct_http"
     try:
-        target = _target.get()
         if target is not None:
-            on_accepted = operation_store().remember_relay if target.settings.transport == "dcc" else None
+            on_accepted = operation_store().remember_relay if transport == "dcc" else None
             return call_target(target, route, body, operation_id=_operation_id.get(), on_accepted=on_accepted)
         with requests.Session() as session:
             session.trust_env = False
-            return ProjectsApiClient(current, session).call(route, body)
+            return ProjectsApiClient(settings(), session).call(route, body)
     except DccOperationPending as exc:
         operation_store().remember_relay(exc.operation_id, route, exc.task_id)
+        details = f"; last upstream status {exc.last_error.status}" if exc.last_error else ""
         raise GatewayError(
-            f"DCC operation pending: operation_id={exc.operation_id}; query get_operation_status on the same base_id.",
+            f"DCC operation pending: operation_id={exc.operation_id}; transport=dcc{details}; "
+            "query get_operation_status on the same base_id.",
             status=exc.status) from None
     except ProjectsApiError as exc:
         if exc.rejected_before_write:
             raise LicenseRejected(exc.rejection()) from None
-        details = f"1C API HTTP {exc.status}; {exc.describe(route)}"
+        details = f"1C API HTTP {exc.status}; {exc.describe(route)}; transport={transport}"
         raise GatewayError(details, status=exc.status, code=exc.code, error_id=exc.error_id) from None
     except requests.RequestException as exc:
         advice = failure_advice(route, 502)
-        raise GatewayError(f"1C connection failed ({type(exc).__name__}). {advice}", status=502) from None
+        raise GatewayError(f"1C connection failed ({type(exc).__name__}); transport={transport}. {advice}",
+                           status=502) from None
+
+
+def project_row_schema(project_id: str, row_id: int, **options: Any) -> dict[str, Any]:
+    """Настройки строки хранятся в DCC. Для прямого подключения нет подмены транспорта."""
+    target = _target.get()
+    if target is None or target.settings.transport != "dcc":
+        raise ApplicationError("Project row schemas require DCC transport")
+    try:
+        with DccClient(target.settings) as api:
+            return api.project_row_schema(target.base_id, project_id, row_id, **options)
+    except ProjectsApiError as exc:
+        advice = {
+            409: "Read the current version and check the operation_id before retrying",
+            422: "Check Kafka receiver, ValueSubject, ValueSchemaType and Avro record",
+            404: "Check the DCC project UUID, row identifier and server version",
+        }.get(exc.status, "Read the row before retrying the same operation_id")
+        raise GatewayError(f"DCC row schema HTTP {exc.status}. {advice}",
+                           status=exc.status, code="DCC_ROW_SCHEMA_ERROR") from None
 
 
 def read_connector_settings() -> dict[str, Any]:
@@ -160,8 +202,11 @@ def read_connector_settings() -> dict[str, Any]:
     try:
         with DccClient(target.settings) as api:
             return api.read_connector_settings(target.base_id)
-    except (ValueError, ProjectsApiError, requests.RequestException):
-        raise ApplicationError("Cannot read DCC connector settings; check access and synchronize Extractor with DCC") from None
+    except ProjectsApiError as exc:
+        raise ApplicationError(f"Cannot read DCC connector settings; transport=dcc; HTTP {exc.status}") from None
+    except (ValueError, requests.RequestException):
+        raise ApplicationError("Cannot read DCC connector settings; transport=dcc; "
+                               "check access and synchronize Extractor with DCC") from None
 
 
 def relay_operation(operation_id: str) -> dict[str, Any]:

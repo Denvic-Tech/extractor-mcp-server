@@ -61,7 +61,7 @@ class OperationStore:
                 """
                 CREATE TABLE IF NOT EXISTS plans (
                     plan_id TEXT PRIMARY KEY,
-                    action TEXT NOT NULL CHECK (action IN ('create', 'update', 'schedule', 'export', 'initialization', 'cancel')),
+                    action TEXT NOT NULL CHECK (action IN ('create', 'update', 'schedule', 'export', 'initialization', 'cancel', 's3_connection')),
                     payload_json TEXT NOT NULL,
                     payload_hash TEXT NOT NULL,
                     preview_json TEXT NOT NULL,
@@ -72,7 +72,7 @@ class OperationStore:
                 CREATE TABLE IF NOT EXISTS operations (
                     operation_id TEXT PRIMARY KEY,
                     plan_id TEXT NOT NULL,
-                    action TEXT NOT NULL CHECK (action IN ('create', 'update', 'schedule', 'export', 'initialization', 'cancel')),
+                    action TEXT NOT NULL CHECK (action IN ('create', 'update', 'schedule', 'export', 'initialization', 'cancel', 's3_connection')),
                     payload_hash TEXT NOT NULL,
                     status TEXT NOT NULL CHECK (status IN ('in_progress', 'completed', 'indeterminate', 'rejected')),
                     result_json TEXT,
@@ -96,7 +96,7 @@ class OperationStore:
                 schema = connection.execute(
                     "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)
                 ).fetchone()[0]
-                if all(repr(action) in schema for action in ("schedule", "export", "initialization", "cancel")) and (table == "plans" or "'rejected'" in schema):
+                if all(repr(action) in schema for action in ("schedule", "export", "initialization", "cancel", "s3_connection")) and (table == "plans" or "'rejected'" in schema):
                     continue
                 upgraded = schema.replace(
                     "'create', 'update'", "'create', 'update', 'schedule'"
@@ -107,6 +107,8 @@ class OperationStore:
                     upgraded = upgraded.replace("'export'", "'export', 'initialization'")
                 if "'cancel'" not in upgraded:
                     upgraded = upgraded.replace("'initialization'", "'initialization', 'cancel'")
+                if "'s3_connection'" not in upgraded:
+                    upgraded = upgraded.replace("'cancel'", "'cancel', 's3_connection'")
                 if table == "operations" and "'rejected'" not in schema:
                     upgraded = upgraded.replace("'indeterminate'", "'indeterminate', 'rejected'")
                 # Names here are a fixed internal allowlist, never user input.
@@ -269,7 +271,7 @@ class OperationStore:
 
     def begin_direct(self, action: Literal["create", "update", "export", "initialization"],
                      payload: dict[str, Any], operation_id: str) -> tuple[Plan, Any | None]:
-        """Atomically freeze one direct SQL request in the existing journal.
+        """Atomically freeze one direct request in the existing journal.
 
         A retry compares the submitted body as well as action/context. It never
         creates a fresh plan before checking the operation, and completed reads
@@ -278,6 +280,9 @@ class OperationStore:
         if action not in DIRECT_ACTIONS:
             raise OperationStoreError("Unsupported direct operation action")
         operation_id = validate_uuid(operation_id, "operationId")
+        # Разделяем прямую запись шаблона DCC и SQL при повторе операции.
+        preview = ({"executionMode": "dcc_template", "previewPerformed": False}
+                   if "dccRowSchema" in payload else DIRECT_SQL_PREVIEW)
         frozen_json = canonical_json(payload)
         digest = sha256(frozen_json.encode("utf-8")).hexdigest()
         now = time.time()
@@ -289,12 +294,12 @@ class OperationStore:
             if existing is not None:
                 plan = self.get_plan(existing["plan_id"])
                 if (existing["action"] != action or existing["payload_hash"] != digest
-                        or plan.preview != DIRECT_SQL_PREVIEW):
+                        or plan.preview != preview):
                     raise PlanConflict("operationId was already used for another payload or execution mode")
                 return plan, settled_result(existing["status"], _loaded(existing["result_json"]))
             self._guard_launch(connection, action, payload)
             plan = Plan(str(uuid.uuid4()), action, json.loads(frozen_json), digest,
-                        dict(DIRECT_SQL_PREVIEW), now, now, operation_id)
+                        dict(preview), now, now, operation_id)
             connection.execute(
                 "INSERT INTO plans VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 (plan.plan_id, action, frozen_json, digest, canonical_json(plan.preview), now, now, operation_id),

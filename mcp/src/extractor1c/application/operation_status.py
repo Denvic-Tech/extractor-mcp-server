@@ -39,12 +39,19 @@ def operation_status(ctx: AppContext, operation_id: str) -> dict[str, Any]:
                 raise
             return _relay_only_status(ctx, operation_id)
         if ctx.transport == "dcc" and local["status"] in {"in_progress", "indeterminate"}:
+            # REST DCC не создаёт MCP-операцию в очереди EPA. Проверяем строку через verify_project.
+            if local.get("planId") and "dccRowSchema" in store.get_plan(local["planId"]).payload:
+                return {**local, "nextAction": "verify_project"}
             local = _reconcile_with_relay(ctx, operation_id, local)
         return local
     except OperationStoreError as exc:
         raise ApplicationError(str(exc)) from None
-    except (ProjectsApiError, ValueError):
-        raise ApplicationError("Cannot read DCC operation; retain the same operation_id and base_id") from None
+    except ProjectsApiError as exc:
+        raise ApplicationError(f"Cannot read DCC operation; transport={ctx.transport}; HTTP {exc.status}; "
+                               "retain the same operation_id and base_id") from None
+    except ValueError as exc:
+        raise ApplicationError(f"Cannot read operation; transport={ctx.transport}; {type(exc).__name__}; "
+                               "retain the same operation_id and base_id") from None
 
 
 def _matching_relay_state(ctx: AppContext, operation_id: str, route: str) -> dict[str, Any]:

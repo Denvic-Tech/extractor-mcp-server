@@ -2,6 +2,18 @@
 from copy import deepcopy
 from typing import Any
 
+from .iceberg import ICEBERG_FIELDS
+
+
+def uses_iceberg_receiver(payload: dict[str, Any]) -> bool:
+    """Настройки Iceberg в одиночном, заменяемом или многострочном определении."""
+    if any(name in payload for name in ICEBERG_FIELDS):
+        return True
+    definition = payload.get("definition")
+    if isinstance(definition, dict) and uses_iceberg_receiver(definition):
+        return True
+    return any(uses_iceberg_receiver(row) for row in payload.get("rows", []) if isinstance(row, dict))
+
 
 _PROJECT_SETTING_FLAGS = ("includeGuids", "includeMetadataTypes")
 
@@ -12,6 +24,13 @@ def _source_definitions(payload: dict[str, Any]) -> list[dict[str, Any]]:
     if "definition" in payload:
         return [payload["definition"]]
     return [payload] if "object" in payload or "queryText" in payload else []
+
+
+def uses_s3_partitions(payload: dict[str, Any]) -> bool:
+    rows = payload.get("rows", [payload.get("definition")])
+    return "s3Partitions" in payload or (isinstance(rows, list) and any(
+        isinstance(row, dict) and "s3Partitions" in row for row in rows
+    ))
 
 
 def missing_project_setting_flags(payload: dict[str, Any]) -> bool:
@@ -44,6 +63,19 @@ def uses_column_names(payload: dict[str, Any]) -> bool:
     if isinstance(definition, dict) and uses_column_names(definition):
         return True
     return any(uses_column_names(row) for row in payload.get("rows", []) if isinstance(row, dict))
+
+
+def uses_project_creation_defaults(payload: dict[str, Any]) -> bool:
+    """Проверка возможности для нового поля контракта, включая явное false."""
+    return any("inheritExtractorSettings" in row for row in project_definition_rows(payload))
+
+
+def project_definition_rows(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """Определения строк при одиночном, групповом и вложенном запросах."""
+    nested = payload.get("definition")
+    definition = nested if isinstance(nested, dict) else payload
+    rows = definition.get("rows", [definition])
+    return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
 
 
 def uses_dotted_field_addition(payload: dict[str, Any]) -> bool:

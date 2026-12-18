@@ -13,6 +13,8 @@ from ..projects.changes import (
     ProjectRowSettingsChange, ProjectRowsAppend, ProjectUpdate,
 )
 from ..projects.definition import GroupProjectDefinition, ProjectDefinition, ProjectName
+from ..projects.s3_csv import S3Change, S3Connection, S3Preview, S3Set
+from ..projects.payloads import uses_s3_partitions
 from ..projects.refs import ProjectScheduleRef
 from ..requests import EmptyRequest, StrictRequest
 from ..schedules import ProjectSchedulePreview, ProjectScheduleSet
@@ -28,6 +30,8 @@ class DirectSqlRequest(StrictRequest):
     def strict_direct_marker(cls, value: object) -> object:
         if isinstance(value, dict) and value.get("directSql") is not True:
             raise ValueError("directSql must be Boolean true")
+        if isinstance(value, dict) and uses_s3_partitions(value):
+            raise ValueError("S3 CSV partitions require a preview plan")
         return value
 
 
@@ -78,6 +82,8 @@ SCHEMAS = {"metadata/list": EmptyRequest, "metadata/describe": DescribeObjectReq
            "service/readiness": EmptyRequest, "settings/get": EmptyRequest,
            "accounts/subconto/describe": AccountAnalyticsRequest,
            "connections/list": EmptyRequest, "projects/list": EmptyRequest,
+           "connections/s3/get": S3Connection, "connections/s3/preview": S3Change,
+           "connections/s3/set": S3Set, "projects/s3/preview": S3Preview,
            "projects/preview": ProjectPreview,
            "projects/create": ProjectDefinition | GroupProjectDefinition | DirectProjectDefinition | DirectGroupProjectDefinition,
            "projects/update": ProjectChange | DirectProjectChange, "projects/verify": ProjectName,
@@ -98,4 +104,7 @@ def validate_request(route: str, body: Any) -> dict[str, Any]:
     """Проверить тело запроса закрытой схемой маршрута и вернуть полезную нагрузку для 1С."""
     if route not in ROUTES:
         raise ValueError("Unknown API operation")
-    return TypeAdapter(SCHEMAS[route]).validate_python(body).model_dump(exclude_none=True)
+    payload = TypeAdapter(SCHEMAS[route]).validate_python(body).model_dump(exclude_none=True)
+    if route == "projects/create" and "rows" not in payload and "tableName" not in payload:
+        raise ValueError("Native storage naming requires preview_project and plan_id")
+    return payload
